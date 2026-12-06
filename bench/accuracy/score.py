@@ -5,6 +5,7 @@ import json
 import re
 import sys
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 
 FAMILIES = [
     "aws-access-key-id", "aws-secret-access-key", "github-token", "github-fine-grained-pat", "slack-token",
@@ -55,6 +56,7 @@ def load(tool, path):
             e = out[f["secret"]]
             e["rules"].add(f["rule_id"])
             e["paths"].update(loc["path"] for loc in f["locations"])
+            e["raw"] = f
     else:
         for f in data or []:
             e = out[f["Secret"]]
@@ -108,6 +110,8 @@ def main():
     decoys = [i for i in items if i["kind"] == "decoy"]
     tools = {"swordfish": load("swordfish", args.swordfish), "gitleaks": load("gitleaks", args.gitleaks)}
 
+    sf_raw = json.load(open(args.swordfish))
+    sf_findings = {}
     found = {}
     caught_by = {}
     flagged = {}
@@ -126,6 +130,8 @@ def main():
                 for it, how in matches:
                     if found[tool].get(it["id"]) != "full":
                         found[tool][it["id"]] = how
+                        if tool == "swordfish" and "raw" in meta:
+                            sf_findings[it["id"]] = meta["raw"]
                     caught_by[tool][it["id"]].update(meta["rules"])
             else:
                 for it, _ in matches:
@@ -222,6 +228,35 @@ def main():
     w(f"| {both} | " + " | ".join(str(only[t]) for t in T) + f" | {neither} |")
     w("")
 
+    timeline_items = [i for i in secrets if i.get("timeline") and i["id"] in sf_findings]
+    tl_mismatches = []
+    if timeline_items:
+        now_ts = int(datetime.fromisoformat(sf_raw["generated_at"].replace("Z", "+00:00")).timestamp())
+        tl_checks = ["status", "intro", "removed", "exposure", "refs", "locations", "all"]
+        tl_rows = []
+        for sc in HEADLINE_SCENARIOS:
+            group = [i for i in timeline_items if i["scenario"] == sc]
+            if group:
+                tl_rows.append((sc, group))
+        tl_rows.append(("total", timeline_items))
+
+        w("## Leak timeline accuracy (swordfish)\n")
+        w("Scored on true-positive findings with timeline ground truth.\n")
+        w("| scenario | scored | status | introduced | removed | exposure | refs | locations | exact all |")
+        w("|---|---:|---:|---:|---:|---:|---:|---:|---:|")
+        for label, group in tl_rows:
+            counts = Counter()
+            for it in group:
+                res = score_timeline(sf_findings[it["id"]], it["timeline"], now_ts)
+                for k in tl_checks:
+                    if res[k]:
+                        counts[k] += 1
+                if label == "total" and not res["all"]:
+                    tl_mismatches.append((it, res["diffs"]))
+            n = len(group)
+            w(f"| {label} | {n} | " + " | ".join(f"{counts[k]}/{n} ({pct(counts[k], n)})" for k in tl_checks) + " |")
+        w("")
+
     print("\n".join(out))
     if args.details:
         for t in T:
@@ -231,6 +266,68 @@ def main():
             for i in secrets:
                 if i["id"] not in found[t] and i["scenario"] in HEADLINE_SCENARIOS:
                     print(f"MISS {t} {i['id']} {i['category']} {i['scenario']} {i['paths'][:1]} ctx={i.get('context')!r}", file=sys.stderr)
+        for it, diffs in tl_mismatches:
+            print(f"TIMELINE {it['id']} {it['category']} {it['scenario']}: {diffs}", file=sys.stderr)
+
+
+def score_timeline(f, exp, now_ts):
+    diffs = {}
+    status_ok = f["status"] == exp["status"]
+    if not status_ok:
+        diffs["status"] = (f["status"], exp["status"])
+
+    fi, ei = f["introduced"], exp["introduced"]
+    intro_ok = (
+        fi["commit"] == ei["commit"]
+        and fi["author"] == ei["author"]
+        and fi["date"] == ei["date"]
+        and fi["path"] in ei["paths"]
+        and fi["line"] == ei["line"]
+    )
+    if not intro_ok:
+        diffs["introduced"] = (fi, ei)
+
+    fr, er = f["removed"], exp["removed"]
+    if er is None:
+        removed_ok = fr is None
+    else:
+        removed_ok = (
+            fr is not None
+            and fr["commit"] == er["commit"]
+            and fr["author"] == er["author"]
+            and fr["date"] == er["date"]
+            and fr["path"] == er["path"]
+        )
+    if not removed_ok:
+        diffs["removed"] = (fr, er)
+
+    end_ts = er["time"] if (exp["status"] == "removed_but_in_history" and er is not None) else now_ts
+    exp_days = round(max(0, end_ts - ei["time"]) / 86400.0 * 100.0) / 100.0
+    exposure_ok = abs(f["exposure_days"] - exp_days) <= 0.01
+    if not exposure_ok:
+        diffs["exposure_days"] = (f["exposure_days"], exp_days)
+
+    refs_ok = set(f["refs"]) == set(exp["refs"])
+    if not refs_ok:
+        diffs["refs"] = (f["refs"], exp["refs"])
+
+    got_locs = {(l["path"], l["line"]) for l in f["locations"]}
+    exp_locs = {(l["path"], l["line"]) for l in exp["locations"]}
+    locs_ok = got_locs == exp_locs
+    if not locs_ok:
+        diffs["locations"] = (sorted(got_locs), sorted(exp_locs))
+
+    all_ok = status_ok and intro_ok and removed_ok and exposure_ok and refs_ok and locs_ok
+    return {
+        "status": status_ok,
+        "intro": intro_ok,
+        "removed": removed_ok,
+        "exposure": exposure_ok,
+        "refs": refs_ok,
+        "locations": locs_ok,
+        "all": all_ok,
+        "diffs": diffs,
+    }
 
 
 def raw_rows(args):

@@ -218,35 +218,37 @@ impl<'a> TreeDiffer<'a> {
         Ok(out)
     }
 
-    fn entries(&self, id: Option<ObjectId>) -> Result<Vec<Entry>> {
+    fn entries(&self, id: Option<ObjectId>) -> Result<Option<Vec<Entry>>> {
         let Some(id) = id else {
-            return Ok(Vec::new());
+            return Ok(Some(Vec::new()));
         };
         let tree = match self.repo.find_tree(id) {
             Ok(t) => t,
             Err(_) => {
                 self.missing.fetch_add(1, Ordering::Relaxed);
-                return Ok(Vec::new());
+                return Ok(None);
             }
         };
         let decoded = tree
             .decode()
             .map_err(|e| anyhow::anyhow!("cannot decode tree {id}: {e}"))?;
-        Ok(decoded
-            .entries
-            .iter()
-            .map(|e| Entry {
-                name: e.filename.to_owned(),
-                kind: if e.mode.is_tree() {
-                    Kind::Tree
-                } else if e.mode.is_blob() {
-                    Kind::Blob
-                } else {
-                    Kind::Other
-                },
-                oid: e.oid.to_owned(),
-            })
-            .collect())
+        Ok(Some(
+            decoded
+                .entries
+                .iter()
+                .map(|e| Entry {
+                    name: e.filename.to_owned(),
+                    kind: if e.mode.is_tree() {
+                        Kind::Tree
+                    } else if e.mode.is_blob() {
+                        Kind::Blob
+                    } else {
+                        Kind::Other
+                    },
+                    oid: e.oid.to_owned(),
+                })
+                .collect(),
+        ))
     }
 
     fn diff_trees(
@@ -259,8 +261,12 @@ impl<'a> TreeDiffer<'a> {
         if old == new {
             return Ok(());
         }
-        let old_entries = self.entries(old)?;
-        let new_entries = self.entries(new)?;
+        let Some(old_entries) = self.entries(old)? else {
+            return Ok(());
+        };
+        let Some(new_entries) = self.entries(new)? else {
+            return Ok(());
+        };
         let (mut i, mut j) = (0, 0);
         while i < old_entries.len() || j < new_entries.len() {
             let order = match (old_entries.get(i), new_entries.get(j)) {

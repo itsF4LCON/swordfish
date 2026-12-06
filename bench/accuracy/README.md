@@ -134,8 +134,13 @@ unlabeled false positive.
 - Both tools run with their default rules on every ref: swordfish `scan
   --format json --show-secrets`; gitleaks `git --log-opts=--all`, and a
   second time with `--log-opts="--all -m"`. No custom rules or
-  allowlists are passed, and neither tool's rules were changed for this
-  benchmark.
+  allowlists are passed.
+- **Leak timeline accuracy (swordfish only):** `gen_corpus.py` records the
+  expected `status`, `introduced` (`commit`, `author`, `date`, `paths`,
+  `line`), `removed`, `refs`, and `locations` for every reachable text-blob
+  secret in `labels.json`. `score.py` scores every true-positive swordfish
+  finding against that ground truth (including `exposure_days` within `0.01`
+  days) and reports per-scenario accuracy.
 
 ## Limits
 

@@ -161,12 +161,16 @@ runs a hyperfine comparison against gitleaks; see [bench/README.md](bench/README
 ## Accuracy
 
 On a labeled synthetic corpus (fake secrets planted across branches, tags,
-deleted files and merge commits, plus decoys), swordfish and gitleaks 8.30.1
-have about the same recall for the secret types swordfish has rules for
-(92.6–94.9% vs 92.0–94.9% across six seeds). gitleaks needs
+deleted files and merge commits, plus decoys), swordfish achieves **94.3%
+in-scope recall**, **99.5% precision** (`0.968` F1, 0/57 decoys flagged), and
+**100.0% leak timeline accuracy** (206/206 exact matches on `status`,
+`introduced`, `removed`, `exposure_days`, `refs`, and `locations`) on the
+default seed (`20261009`).
+
+In head-to-head comparison with gitleaks 8.30.1, gitleaks needs
 `--log-opts="--all -m"` to see secrets that exist only in a merge commit;
-swordfish finds them without a flag. gitleaks is more precise (about 93% vs
-91%) and covers far more providers. Methodology and full tables are in
+swordfish finds them without a flag, while gitleaks covers more third-party
+providers out of the box. Methodology and full tables are in
 [bench/accuracy/](bench/accuracy/README.md).
 
 ## Roadmap

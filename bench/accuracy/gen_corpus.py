@@ -9,6 +9,7 @@ import string
 import subprocess
 import sys
 import zlib
+from datetime import datetime, timezone
 from pathlib import Path
 
 UPPER = string.ascii_uppercase
@@ -364,6 +365,13 @@ class Repo:
     def remove(self, rel):
         (self.path / rel).unlink()
 
+    def commit_info(self, commit_oid):
+        ts = int(self.git("show", "-s", "--format=%ct", commit_oid))
+        name = self.git("show", "-s", "--format=%an", commit_oid)
+        email = self.git("show", "-s", "--format=%ae", commit_oid)
+        date = datetime.fromtimestamp(ts, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        return {"commit": commit_oid, "author": {"name": name, "email": email}, "date": date, "time": ts}
+
     def commit(self, msg, author="Dev"):
         self.day += 1
         self.git("add", "-A")
@@ -445,40 +453,97 @@ def main():
     def by(scenario):
         return [it for it in items if it["kind"] == "secret" and it["scenario"] == scenario]
 
+    def find_line(text, value):
+        needle = value.splitlines()[0]
+        for idx, line in enumerate(text.splitlines(), 1):
+            if needle in line:
+                return idx
+        return None
+
+    def set_intro(item, info, paths_and_texts):
+        item["timeline"] = {
+            "status": None,
+            "introduced": {
+                "commit": info["commit"],
+                "author": info["author"],
+                "date": info["date"],
+                "time": info["time"],
+                "paths": [p for p, _ in paths_and_texts],
+                "line": find_line(paths_and_texts[0][1], item["value"]),
+            },
+            "removed": None,
+            "refs": [],
+            "locations": [{"path": p, "line": find_line(t, item["value"])} for p, t in paths_and_texts],
+        }
+
+    all_three_refs = ["refs/heads/feature/payments", "refs/heads/main", "refs/tags/v0.9.0-rc1"]
+
     authors = ["Alice", "Bob", "Carol", "Dan"]
     mainline = by("live_in_head") + by("deleted_later") + by("two_files")
     rng.shuffle(mainline)
     for b in range(0, len(mainline), 8):
-        for item in mainline[b:b + 8]:
+        batch = mainline[b:b + 8]
+        written = {}
+        for item in batch:
             rel, text = placed[item["id"]]
             repo.write(rel, text)
             item["paths"].append(rel)
+            pts = [(rel, text)]
             if item["scenario"] == "two_files":
                 copy = rel.replace("/", "/backup/", 1)
                 repo.write(copy, text)
                 item["paths"].append(copy)
-        repo.commit(f"config batch {b // 8 + 1}", author=rng.choice(authors))
+                pts.append((copy, text))
+            written[item["id"]] = pts
+        oid = repo.commit(f"config batch {b // 8 + 1}", author=rng.choice(authors))
+        info = repo.commit_info(oid)
+        for item in batch:
+            set_intro(item, info, written[item["id"]])
+            item["timeline"]["status"] = "removed_but_in_history" if item["scenario"] == "deleted_later" else "live_in_head"
+            item["timeline"]["refs"] = list(all_three_refs)
 
-    for item in by("deleted_later"):
+    deleted = by("deleted_later")
+    for item in deleted:
         repo.remove(placed[item["id"]][0])
-    repo.commit("remove secrets from config", author="Alice")
+    del_oid = repo.commit("remove secrets from config", author="Alice")
+    del_info = repo.commit_info(del_oid)
+    for item in deleted:
+        item["timeline"]["removed"] = {
+            "commit": del_info["commit"],
+            "author": del_info["author"],
+            "date": del_info["date"],
+            "time": del_info["time"],
+            "path": item["paths"][0],
+        }
 
     repo.git("checkout", "-q", "-b", "release-candidate")
-    for item in by("tag_only"):
+    tag_items = by("tag_only")
+    for item in tag_items:
         rel, text = placed[item["id"]]
         repo.write(rel, text)
         item["paths"].append(rel)
-    repo.commit("rc config", author="Carol")
+    rc_oid = repo.commit("rc config", author="Carol")
+    rc_info = repo.commit_info(rc_oid)
+    for item in tag_items:
+        set_intro(item, rc_info, [placed[item["id"]]])
+        item["timeline"]["status"] = "removed_but_in_history"
+        item["timeline"]["refs"] = ["refs/tags/v0.9.0-rc1"]
     repo.git("tag", "v0.9.0-rc1")
     repo.git("checkout", "-q", "main")
     repo.git("branch", "-q", "-D", "release-candidate")
 
     repo.git("checkout", "-q", "-b", "feature/payments")
-    for item in by("side_branch_only"):
+    side_items = by("side_branch_only")
+    for item in side_items:
         rel, text = placed[item["id"]]
         repo.write(rel, text)
         item["paths"].append(rel)
-    repo.commit("wip payments", author="Dan")
+    side_oid = repo.commit("wip payments", author="Dan")
+    side_info = repo.commit_info(side_oid)
+    for item in side_items:
+        set_intro(item, side_info, [placed[item["id"]]])
+        item["timeline"]["status"] = "live_on_other_ref"
+        item["timeline"]["refs"] = ["refs/heads/feature/payments"]
     repo.git("checkout", "-q", "main")
 
     repo.git("checkout", "-q", "-b", "feature/search")
@@ -488,13 +553,20 @@ def main():
     repo.write("CHANGELOG.md", "## unreleased\n- search\n")
     repo.commit("changelog", author="Alice")
     repo.git("merge", "-q", "--no-ff", "--no-commit", "feature/search")
-    for item in by("merge_commit_only"):
+    merge_items = by("merge_commit_only")
+    for item in merge_items:
         rel, text = placed[item["id"]]
         repo.write(rel, text)
         item["paths"].append(rel)
     repo.day += 1
     repo.git("add", "-A")
     repo.git("commit", "-q", "-m", "Merge branch 'feature/search'", author="Bob")
+    merge_oid = repo.git("rev-parse", "HEAD")
+    merge_info = repo.commit_info(merge_oid)
+    for item in merge_items:
+        set_intro(item, merge_info, [placed[item["id"]]])
+        item["timeline"]["status"] = "live_in_head"
+        item["timeline"]["refs"] = ["refs/heads/main"]
     repo.git("branch", "-q", "-D", "feature/search")
 
     for item in by("binary_blob"):

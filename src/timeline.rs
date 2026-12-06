@@ -296,7 +296,7 @@ pub fn build(
             .min_by_key(|&(path, _)| {
                 (
                     changes.binary_search_by_key(&path, |ch| ch.0).is_err(),
-                    path,
+                    interned.paths[path as usize].as_slice(),
                 )
             })
             .expect("an add event implies the secret is present");
