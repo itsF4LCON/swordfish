@@ -55,6 +55,8 @@ pub struct FindingJson {
     pub refs: Vec<String>,
     pub reflogs: Vec<String>,
     pub locations: Vec<LocationJson>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verification: Option<crate::verify::Verification>,
 }
 
 #[derive(Debug, Serialize)]
@@ -151,6 +153,7 @@ impl Report {
                             line: l.line,
                         })
                         .collect(),
+                    verification: f.verification.clone(),
                 }
             })
             .collect::<Vec<_>>();
@@ -425,6 +428,18 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
             label("seen at"),
             summarize(&seen, MAX_LISTED, &st)
         );
+        if let Some(v) = &f.verification {
+            let vtext = match v.status {
+                crate::verify::VerificationStatus::Active => {
+                    st.red(&format!("ACTIVE ({})", v.detail))
+                }
+                crate::verify::VerificationStatus::Revoked => {
+                    st.green(&format!("revoked ({})", v.detail))
+                }
+                _ => st.dim(&format!("{:?} ({})", v.status, v.detail)),
+            };
+            let _ = writeln!(out, "  {}  {vtext}", label("verified"));
+        }
         out.push('\n');
     }
 

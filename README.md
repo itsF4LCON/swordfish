@@ -34,18 +34,21 @@ the binary is `swordfish`.
 ## Usage
 
 ```sh
-swordfish scan [PATH] [--format pretty|json|html] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only]
+swordfish scan [PATH] [--format pretty|json|html] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only] [--verify --verify-scope FILE]
 swordfish github OWNER/REPO [--format pretty|json|html] [--no-forks] [--max-forks N] [--state FILE]
+swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
 ```
 
 | option | meaning |
 |---|---|
 | `PATH` | any directory inside the repository (default `.`) |
 | `--format` | `pretty` (default, colour on a TTY, honours `NO_COLOR`), `json` (schema v1), or `html` (self-contained offline timeline) |
-| `--rules FILE` | extra rules in a gitleaks-compatible TOML subset, added to the built-in rules |
+| `--rules FILE` | extra rules in the frozen `rules` v1 TOML format (see [docs/RULES.md](docs/RULES.md)) |
 | `--max-blob-size N` | skip blobs larger than N bytes (default 1048576) |
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
 | `--refs-only` | only scan commits reachable from refs (skip reflog and dangling objects) |
+| `--verify` | opt-in live-secret verification against provider APIs (requires `--verify-scope`) |
+| `--verify-scope FILE` | TOML file listing `allowed_repos` you are authorised to test (fail-closed) |
 | `--no-forks` | (`github`) skip fork network enumeration |
 | `--max-forks N` | (`github`) cap the number of forks fetched (default 50) |
 | `--state FILE` | (`github`) save progress and resume after rate limits or interruptions |
@@ -53,6 +56,26 @@ swordfish github OWNER/REPO [--format pretty|json|html] [--no-forks] [--max-fork
 For `swordfish github`, authentication is read from `GITHUB_TOKEN` (or `GH_TOKEN`)
 in the environment and never logged. Without a token it degrades to public
 endpoints.
+
+### GitHub Action
+
+```yaml
+name: Secret History Scan
+on: [push]
+
+jobs:
+  swordfish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: itsF4LCON/swordfish@v1
+```
+
+On every push, the Action diffs findings against the previous run, fails on new
+leaks, and emits a `"Rotate this key"` warning annotation on any commit that
+deleted a secret that still lives in git history.
 
 Exit codes: **0** no findings, **1** findings, **2** error. Drop it straight
 into CI.
@@ -183,12 +206,13 @@ swordfish finds them without a flag, while gitleaks covers more third-party
 providers out of the box. Methodology and full tables are in
 [bench/accuracy/](bench/accuracy/README.md).
 
-## Roadmap
+## Roadmap & Stability
 
-v0.4 (this release) adds opt-in GitHub integration (`swordfish github OWNER/REPO`)
-for PR refs (`refs/pull/*/head` and `merge`) and fork networks with rate-limit
-awareness and resumable state. Next:
-- v1.0: a GitHub Action that says "rotate this key"
+`v1.0.0` commits to SemVer stability for CLI flags, JSON schema v1, and the
+`rules` v1 format ([docs/RULES.md](docs/RULES.md)). All milestones through v1.0
+(history timelines, reflog & dangling objects, self-contained HTML reports,
+GitHub PR/fork scanning, GitHub Action, release automation, and opt-in
+fail-closed live verification) are implemented.
 
 Details in [ROADMAP.md](ROADMAP.md).
 

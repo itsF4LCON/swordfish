@@ -73,6 +73,7 @@ pub struct Finding {
     pub refs: Vec<String>,
     pub reflogs: Vec<String>,
     pub locations: Vec<Location>,
+    pub verification: Option<crate::verify::Verification>,
 }
 
 struct Timeline {
@@ -401,6 +402,7 @@ pub fn build(
             refs,
             reflogs,
             locations: locs,
+            verification: None,
         });
     }
 
@@ -428,6 +430,7 @@ pub fn build(
             refs: Vec::new(),
             reflogs: Vec::new(),
             locations: locs,
+            verification: None,
         });
     }
     findings

@@ -1,0 +1,130 @@
+name: "swordfish secret history scan"
+description: "Scan git history for secrets, diff against the previous run, and warn ('rotate this key') when a deleted secret still lives in history."
+branding:
+  icon: "shield"
+  color: "red"
+
+inputs:
+  path:
+    description: "Repository path to scan"
+    required: false
+    default: "."
+  rules:
+    description: "Optional path to custom TOML rules file"
+    required: false
+    default: ""
+  max-blob-size:
+    description: "Skip blobs larger than N bytes"
+    required: false
+    default: "1048576"
+  refs-only:
+    description: "Only scan commits reachable from refs (skip reflog and dangling objects)"
+    required: false
+    default: "false"
+  fail-on-findings:
+    description: "Fail the workflow step when new secrets are detected"
+    required: false
+    default: "true"
+  version:
+    description: "swordfish release tag to download (or 'source' to build from the action checkout)"
+    required: false
+    default: "source"
+
+outputs:
+  report-path:
+    description: "Path to the current JSON scan report"
+    value: ${{ steps.scan.outputs.report-path }}
+  findings-count:
+    description: "Total findings in the current scan"
+    value: ${{ steps.scan.outputs.findings-count }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install swordfish
+      id: install
+      shell: bash
+      run: |
+        set -euo pipefail
+        BIN_DIR="${RUNNER_TEMP}/swordfish-bin"
+        mkdir -p "${BIN_DIR}"
+        if [[ "${{ inputs.version }}" == "source" ]]; then
+          cargo build --release --manifest-path "${GITHUB_ACTION_PATH}/Cargo.toml" --locked
+          cp "${GITHUB_ACTION_PATH}/target/release/swordfish" "${BIN_DIR}/swordfish"
+        else
+          TAG="${{ inputs.version }}"
+          case "$(uname -s)-$(uname -m)" in
+            Linux-x86_64)   TARGET="x86_64-unknown-linux-gnu" ;;
+            Darwin-arm64)   TARGET="aarch64-apple-darwin" ;;
+            Darwin-x86_64)  TARGET="x86_64-apple-darwin" ;;
+            *) echo "::error::Unsupported runner platform $(uname -s)-$(uname -m)"; exit 2 ;;
+          esac
+          URL="https://github.com/itsF4LCON/swordfish/releases/download/${TAG}/swordfish-${TAG}-${TARGET}.tar.gz"
+          curl -fsSL "${URL}" | tar -xz -C "${BIN_DIR}"
+        fi
+        chmod +x "${BIN_DIR}/swordfish"
+        echo "${BIN_DIR}" >> "${GITHUB_PATH}"
+
+    - name: Restore previous swordfish report
+      uses: actions/cache@v4
+      with:
+        path: ${{ runner.temp }}/swordfish-prev
+        key: swordfish-report-${{ github.ref_name }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          swordfish-report-${{ github.ref_name }}-
+          swordfish-report-
+
+    - name: Scan history and diff against previous run
+      id: scan
+      shell: bash
+      run: |
+        set -euo pipefail
+        PREV_DIR="${RUNNER_TEMP}/swordfish-prev"
+        mkdir -p "${PREV_DIR}"
+        PREV_JSON="${PREV_DIR}/report.json"
+        CURR_JSON="${RUNNER_TEMP}/swordfish-current.json"
+
+        ARGS=(scan "${{ inputs.path }}" --format json --max-blob-size "${{ inputs.max-blob-size }}")
+        if [[ -n "${{ inputs.rules }}" ]]; then
+          ARGS+=(--rules "${{ inputs.rules }}")
+        fi
+        if [[ "${{ inputs.refs-only }}" == "true" ]]; then
+          ARGS+=(--refs-only)
+        fi
+
+        set +e
+        swordfish "${ARGS[@]}" > "${CURR_JSON}"
+        SCAN_EXIT=$?
+        set -e
+        if [[ "${SCAN_EXIT}" -eq 2 ]]; then
+          echo "::error::swordfish scan failed with exit code 2"
+          exit 2
+        fi
+
+        COUNT=$(python3 -c 'import json,sys; print(len(json.load(open(sys.argv[1]))["findings"]))' "${CURR_JSON}")
+        echo "report-path=${CURR_JSON}" >> "${GITHUB_OUTPUT}"
+        echo "findings-count=${COUNT}" >> "${GITHUB_OUTPUT}"
+
+        if [[ ! -f "${PREV_JSON}" ]]; then
+          echo '{"findings":[]}' > "${PREV_JSON}"
+        fi
+
+        set +e
+        swordfish diff "${PREV_JSON}" "${CURR_JSON}" --format github-actions
+        DIFF_EXIT=$?
+        SUMMARY=$(swordfish diff "${PREV_JSON}" "${CURR_JSON}" --format pretty || true)
+        set -e
+
+        {
+          echo "### swordfish secret scan"
+          echo ""
+          echo '```text'
+          echo "${SUMMARY}"
+          echo '```'
+        } >> "${GITHUB_STEP_SUMMARY}"
+
+        cp "${CURR_JSON}" "${PREV_JSON}"
+
+        if [[ "${{ inputs.fail-on-findings }}" == "true" && "${DIFF_EXIT}" -eq 1 ]]; then
+          exit 1
+        fi

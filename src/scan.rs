@@ -45,6 +45,7 @@ pub struct ScanResult {
     pub head: Option<String>,
     pub history_start: Option<i64>,
     pub public_remotes: HashSet<String>,
+    pub remote_urls: Vec<String>,
     pub stats: Stats,
     pub findings: Vec<Finding>,
     pub rules: RuleSet,
@@ -74,7 +75,7 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
         .to_path_buf();
     let repository = repository.canonicalize().unwrap_or(repository);
 
-    let public_remotes = collect_public_remotes(&repo);
+    let (public_remotes, remote_urls) = collect_remotes(&repo);
     let graph = history::load_graph(&repo, !opts.refs_only)?;
     let shared = repo.into_sync();
     let missing = AtomicUsize::new(0);
@@ -182,6 +183,7 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
         head: graph.head_name.clone(),
         history_start: graph.commits.iter().map(|c| c.time).min(),
         public_remotes,
+        remote_urls,
         stats,
         findings,
         rules,
@@ -189,8 +191,9 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
     })
 }
 
-fn collect_public_remotes(repo: &gix::Repository) -> HashSet<String> {
-    let mut out = HashSet::new();
+fn collect_remotes(repo: &gix::Repository) -> (HashSet<String>, Vec<String>) {
+    let mut public = HashSet::new();
+    let mut urls = Vec::new();
     let config = repo.config_snapshot();
     if let Some(sections) = config.sections_by_name("remote") {
         for section in sections {
@@ -200,13 +203,14 @@ fn collect_public_remotes(repo: &gix::Repository) -> HashSet<String> {
             let Some(url) = section.value("url") else {
                 continue;
             };
-            let url_str = String::from_utf8_lossy(url.as_ref());
+            let url_str = String::from_utf8_lossy(url.as_ref()).into_owned();
             if is_public_remote_url(&url_str) {
-                out.insert(String::from_utf8_lossy(name.as_ref()).into_owned());
+                public.insert(String::from_utf8_lossy(name.as_ref()).into_owned());
             }
+            urls.push(url_str);
         }
     }
-    out
+    (public, urls)
 }
 
 pub fn is_public_remote_url(url: &str) -> bool {

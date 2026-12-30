@@ -377,17 +377,20 @@ Acceptance criteria:
 - With no token, it degrades to public endpoints and makes no other network
   calls.
 
-### v1.0: GitHub Action and stability
+### v1.0: GitHub Action and stability (done)
 
 Tasks:
-- A GitHub Action that runs on `push` and diffs findings against the previous
-  run. It warns when a secret was deleted but still lives in history
-  ("rotate this key") and annotates the commit that removed it.
-- Freeze the rule format (`rules` v1), publish the docs, and add a rule-writing
-  guide.
-- Release binaries for Linux, macOS and Windows, publish to crates.io under
-  the package name chosen in §8, and sign artifacts.
-- Opt-in live-secret verification, under the constraints in §1.6.
+- [x] A GitHub Action (`action.yml` + `swordfish diff`) that runs on `push` and
+  diffs findings against the previous run. It warns when a secret was deleted
+  but still lives in history ("rotate this key") and annotates the commit that
+  removed it.
+- [x] Freeze the rule format (`rules` v1), publish the docs, and add a
+  rule-writing guide (`docs/RULES.md`).
+- [x] Release workflow (`.github/workflows/release.yml`) for Linux, macOS and
+  Windows binaries, SHA-256 checksums, Cosign signing, and crates.io publishing
+  under `swordfish-git`.
+- [x] Opt-in live-secret verification (`--verify --verify-scope FILE`),
+  fail-closed under the constraints in §1.6.
 
 Acceptance criteria:
 - The Action runs on a sample repo in under 60s for 10k commits.
