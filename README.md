@@ -34,13 +34,13 @@ the binary is `swordfish`.
 ## Usage
 
 ```sh
-swordfish scan [PATH] [--format pretty|json] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only]
+swordfish scan [PATH] [--format pretty|json|html] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only]
 ```
 
 | option | meaning |
 |---|---|
 | `PATH` | any directory inside the repository (default `.`) |
-| `--format` | `pretty` (default, colour on a TTY, honours `NO_COLOR`) or `json` (schema v1) |
+| `--format` | `pretty` (default, colour on a TTY, honours `NO_COLOR`), `json` (schema v1), or `html` (self-contained offline timeline) |
 | `--rules FILE` | extra rules in a gitleaks-compatible TOML subset, added to the built-in rules |
 | `--max-blob-size N` | skip blobs larger than N bytes (default 1048576) |
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
@@ -177,10 +177,9 @@ providers out of the box. Methodology and full tables are in
 
 ## Roadmap
 
-v0.2 (this release) walks every commit reachable from any ref, reflog entry
-(including `HEAD` and older `stash@{n}` entries), or dangling object, plus
-orphan blobs never attached to a commit. Next:
-- v0.3: self-contained HTML timeline report
+v0.3 (this release) adds `--format html` for self-contained offline timeline
+reports coloured by local, pushed, or public remote exposure, on top of v0.2's
+reflog, dangling commit, and orphan blob scanning. Next:
 - v0.4: GitHub PR refs and fork networks
 - v1.0: a GitHub Action that says "rotate this key"
 

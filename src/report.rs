@@ -499,7 +499,7 @@ fn exposure_bar(
         .collect()
 }
 
-fn parse_rfc3339(s: &str) -> i64 {
+pub(crate) fn parse_rfc3339(s: &str) -> i64 {
     let num = |r: std::ops::Range<usize>| s[r].parse::<i64>().unwrap_or(0);
     let (y, m, d) = (num(0..4), num(5..7), num(8..10));
     let (y, m) = if m <= 2 { (y - 1, m + 9) } else { (y, m - 3) };

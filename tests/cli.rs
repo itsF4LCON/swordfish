@@ -170,6 +170,95 @@ fn refs_only_flag_skips_orphan_blobs_and_pretty_renders_orphans() {
     assert!(String::from_utf8_lossy(&out.stdout).contains("No secrets found."));
 }
 
+#[test]
+fn html_report_is_self_contained_redacted_and_classifies_exposure() {
+    let fx = Fixture::new();
+    let aws = format!("AWS_ACCESS_KEY_ID={}\n", aws_key());
+    let gh = format!("GH_TOKEN={}\n", github_token());
+    let stripe = format!("STRIPE_KEY={}\n", stripe_key());
+
+    let c1 = fx.commit("HEAD", &[], &[("a.env", aws.as_bytes())], T0, "Alice");
+    let c2 = fx.commit(
+        "refs/remotes/origin/main",
+        &[c1],
+        &[("a.env", aws.as_bytes()), ("b.env", gh.as_bytes())],
+        T0 + DAY,
+        "Alice",
+    );
+    let _c3 = fx.commit(
+        "refs/remotes/corp/main",
+        &[c1],
+        &[("a.env", aws.as_bytes()), ("c.env", stripe.as_bytes())],
+        T0 + 2 * DAY,
+        "Bob",
+    );
+    // Point origin to GitHub (public) and corp to an internal host (pushed)
+    let config_path = fx.path().join(".git/config");
+    let mut cfg = std::fs::read_to_string(&config_path).unwrap();
+    cfg.push_str(
+        "\n[remote \"origin\"]\n\turl = https://github.com/example/repo.git\n\
+         [remote \"corp\"]\n\turl = https://git.corp.internal/team/repo.git\n",
+    );
+    std::fs::write(&config_path, cfg).unwrap();
+    // Keep a local-only branch with a different secret
+    let _local = fx.commit(
+        "refs/heads/local-only",
+        &[c2],
+        &[("README.md", b"hi\n")],
+        T0 + 3 * DAY,
+        "Bob",
+    );
+
+    // Default HTML output: redacted, no warning banner, no external links
+    let out = swordfish()
+        .args(["scan", "--format", "html"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let html = String::from_utf8(out.stdout).unwrap();
+    assert!(html.starts_with("<!DOCTYPE html>"));
+    assert!(html.contains("<html lang=\"en\">"));
+    assert!(html.contains("</html>"));
+    assert!(!html.contains("warning-banner\" role=\"alert\""));
+    assert!(!html.contains(&aws_key()));
+    assert!(!html.contains(&github_token()));
+    assert!(!html.contains(&stripe_key()));
+    assert!(!html.contains("https://"));
+    assert!(!html.contains("http://"));
+
+    // Extract embedded JSON payload and verify exposure classifications
+    let marker = r#"<script id="swordfish-data" type="application/json">"#;
+    let start = html.find(marker).unwrap() + marker.len();
+    let end = html[start..].find("</script>").unwrap() + start;
+    let payload: serde_json::Value = serde_json::from_str(&html[start..end]).unwrap();
+    let find_exp = |rule: &str| {
+        payload["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["rule_id"] == rule)
+            .unwrap()["exposure"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    assert_eq!(find_exp("aws-access-key-id"), "public");
+    assert_eq!(find_exp("github-token"), "public");
+    assert_eq!(find_exp("stripe-secret-key"), "pushed");
+
+    // --show-secrets HTML output: includes warning banner and full values
+    let out_show = swordfish()
+        .args(["scan", "--format", "html", "--show-secrets"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out_show.status.code(), Some(1));
+    let html_show = String::from_utf8(out_show.stdout).unwrap();
+    assert!(html_show.contains("warning-banner\" role=\"alert\""));
+    assert!(html_show.contains(&aws_key()));
+}
+
 fn snapshot(root: &std::path::Path) -> Vec<(String, u64, std::time::SystemTime)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

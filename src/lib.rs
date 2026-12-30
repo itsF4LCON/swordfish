@@ -1,6 +1,7 @@
 pub mod detect;
 pub mod entropy;
 pub mod history;
+pub mod html;
 pub mod redact;
 pub mod report;
 pub mod rules;

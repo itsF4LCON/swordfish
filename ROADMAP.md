@@ -343,17 +343,17 @@ Acceptance criteria:
 - Running v0.2 on a repo with no dangling objects produces exactly the v0.1
   findings set.
 
-### v0.3: HTML report
+### v0.3: HTML report (done)
 
 Tasks:
-- `--format html` writes a single self-contained file: inline CSS and JS, no
+- [x] `--format html` writes a single self-contained file: inline CSS and JS, no
   CDN, no network.
-- One horizontal timeline bar per secret, from introduced to removed or now,
+- [x] One horizontal timeline bar per secret, from introduced to removed or now,
   on a shared time axis.
-- Bars are coloured by exposure: local only, pushed (reachable from a
+- [x] Bars are coloured by exposure: local only, pushed (reachable from a
   `refs/remotes/*` ref), or public (a remote URL known to be public, decided
   offline from config only).
-- Secrets are redacted unless `--show-secrets` is passed, with a visible
+- [x] Secrets are redacted unless `--show-secrets` is passed, with a visible
   banner when they are shown.
 
 Acceptance criteria:

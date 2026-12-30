@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use swordfish_git::html::render_html;
 use swordfish_git::report::{render_pretty, Report};
 use swordfish_git::rules::RuleSet;
 use swordfish_git::scan::now_unix;
@@ -54,6 +55,7 @@ struct ScanArgs {
 enum Format {
     Pretty,
     Json,
+    Html,
 }
 
 fn main() -> ExitCode {
@@ -96,6 +98,13 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
             let color = std::io::stdout().is_terminal() && std::env::var_os("NO_COLOR").is_none();
             render_pretty(&report, result.history_start, now, color)
         }
+        Format::Html => render_html(
+            &report,
+            result.history_start,
+            now,
+            &result.public_remotes,
+            args.show_secrets,
+        ),
     };
     let mut stdout = std::io::stdout().lock();
     if let Err(e) = stdout

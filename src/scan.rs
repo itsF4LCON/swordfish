@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
@@ -44,6 +44,7 @@ pub struct ScanResult {
     pub repository: PathBuf,
     pub head: Option<String>,
     pub history_start: Option<i64>,
+    pub public_remotes: HashSet<String>,
     pub stats: Stats,
     pub findings: Vec<Finding>,
     pub rules: RuleSet,
@@ -73,6 +74,7 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
         .to_path_buf();
     let repository = repository.canonicalize().unwrap_or(repository);
 
+    let public_remotes = collect_public_remotes(&repo);
     let graph = history::load_graph(&repo, !opts.refs_only)?;
     let shared = repo.into_sync();
     let missing = AtomicUsize::new(0);
@@ -179,11 +181,76 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
         repository,
         head: graph.head_name.clone(),
         history_start: graph.commits.iter().map(|c| c.time).min(),
+        public_remotes,
         stats,
         findings,
         rules,
         warnings,
     })
+}
+
+fn collect_public_remotes(repo: &gix::Repository) -> HashSet<String> {
+    let mut out = HashSet::new();
+    let config = repo.config_snapshot();
+    if let Some(sections) = config.sections_by_name("remote") {
+        for section in sections {
+            let Some(name) = section.header().subsection_name() else {
+                continue;
+            };
+            let Some(url) = section.value("url") else {
+                continue;
+            };
+            let url_str = String::from_utf8_lossy(url.as_ref());
+            if is_public_remote_url(&url_str) {
+                out.insert(String::from_utf8_lossy(name.as_ref()).into_owned());
+            }
+        }
+    }
+    out
+}
+
+pub fn is_public_remote_url(url: &str) -> bool {
+    let Some(host) = extract_host(url) else {
+        return false;
+    };
+    let host = host.to_ascii_lowercase();
+    matches!(
+        host.as_str(),
+        "github.com"
+            | "gitlab.com"
+            | "bitbucket.org"
+            | "codeberg.org"
+            | "git.sr.ht"
+            | "sr.ht"
+            | "gitea.com"
+            | "sourceforge.net"
+            | "git.code.sf.net"
+    )
+}
+
+fn extract_host(url: &str) -> Option<&str> {
+    let trimmed = url.trim();
+    if let Some(rest) = trimmed
+        .strip_prefix("https://")
+        .or_else(|| trimmed.strip_prefix("http://"))
+        .or_else(|| trimmed.strip_prefix("ssh://"))
+        .or_else(|| trimmed.strip_prefix("git://"))
+    {
+        let authority = rest.split('/').next()?;
+        let host_port = authority.rsplit('@').next()?;
+        let host = host_port.split(':').next()?;
+        return (!host.is_empty()).then_some(host);
+    }
+    // SCP-like syntax: git@github.com:owner/repo.git
+    if !trimmed.contains("://") {
+        if let Some((left, _right)) = trimmed.split_once(':') {
+            if !left.contains('/') && !left.contains('\\') {
+                let host = left.rsplit('@').next()?;
+                return (!host.is_empty()).then_some(host);
+            }
+        }
+    }
+    None
 }
 
 fn open_repo(path: &Path) -> Result<gix::Repository> {
@@ -273,5 +340,25 @@ fn scan_blob(repo: &gix::Repository, detector: &Detector, id: ObjectId, max: u64
     match detector.scan(&object.data) {
         BlobScan::Binary => BlobOutcome::Binary,
         BlobScan::Hits(h) => BlobOutcome::Hits(h),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn classifies_public_and_private_remote_urls() {
+        assert!(is_public_remote_url("https://github.com/org/repo.git"));
+        assert!(is_public_remote_url("git@github.com:org/repo.git"));
+        assert!(is_public_remote_url("ssh://git@gitlab.com:22/org/repo.git"));
+        assert!(is_public_remote_url("https://bitbucket.org/org/repo"));
+        assert!(is_public_remote_url("https://codeberg.org/user/repo.git"));
+        assert!(is_public_remote_url("https://git.sr.ht/~user/repo"));
+        assert!(!is_public_remote_url("https://git.corp.internal/org/repo"));
+        assert!(!is_public_remote_url("git@10.0.0.5:org/repo.git"));
+        assert!(!is_public_remote_url("file:///tmp/repo"));
+        assert!(!is_public_remote_url("/tmp/local-repo"));
+        assert!(!is_public_remote_url("C:\\repos\\local"));
     }
 }
