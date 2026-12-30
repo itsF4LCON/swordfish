@@ -361,15 +361,15 @@ Acceptance criteria:
 - A file `grep` finds no secret values when `--show-secrets` is absent.
 - The report renders 1,000 findings without visible lag.
 
-### v0.4: GitHub integration (first network feature, opt-in)
+### v0.4: GitHub integration (first network feature, opt-in) (done)
 
 Tasks:
-- `swordfish github OWNER/REPO` scans `refs/pull/*/head` and `refs/pull/*/merge`.
-- Fork network enumeration through the API, including cross-fork object
+- [x] `swordfish github OWNER/REPO` scans `refs/pull/*/head` and `refs/pull/*/merge`.
+- [x] Fork network enumeration through the API, including cross-fork object
   access: commits reachable through the network even after deletion in the
   origin.
-- Token from the environment only, never logged. Rate-limit aware, with
-  resumable state.
+- [x] Token from the environment only, never logged. Rate-limit aware, with
+  resumable state (`--state FILE`).
 
 Acceptance criteria:
 - A PR whose head commit introduced a secret is reported, with the PR number

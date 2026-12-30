@@ -434,7 +434,9 @@ pub fn build(
 }
 
 fn is_branch(name: &str) -> bool {
-    name.starts_with("refs/heads/") || name.starts_with("refs/remotes/")
+    name.starts_with("refs/heads/")
+        || name.starts_with("refs/remotes/")
+        || (name.starts_with("refs/pull/") && name.ends_with("/head"))
 }
 
 fn event(graph: &Graph, interned: &Interned, commit: u32, path: u32, line: Option<u32>) -> Event {

@@ -35,6 +35,7 @@ the binary is `swordfish`.
 
 ```sh
 swordfish scan [PATH] [--format pretty|json|html] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only]
+swordfish github OWNER/REPO [--format pretty|json|html] [--no-forks] [--max-forks N] [--state FILE]
 ```
 
 | option | meaning |
@@ -45,6 +46,13 @@ swordfish scan [PATH] [--format pretty|json|html] [--rules FILE] [--max-blob-siz
 | `--max-blob-size N` | skip blobs larger than N bytes (default 1048576) |
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
 | `--refs-only` | only scan commits reachable from refs (skip reflog and dangling objects) |
+| `--no-forks` | (`github`) skip fork network enumeration |
+| `--max-forks N` | (`github`) cap the number of forks fetched (default 50) |
+| `--state FILE` | (`github`) save progress and resume after rate limits or interruptions |
+
+For `swordfish github`, authentication is read from `GITHUB_TOKEN` (or `GH_TOKEN`)
+in the environment and never logged. Without a token it degrades to public
+endpoints.
 
 Exit codes: **0** no findings, **1** findings, **2** error. Drop it straight
 into CI.
@@ -177,10 +185,9 @@ providers out of the box. Methodology and full tables are in
 
 ## Roadmap
 
-v0.3 (this release) adds `--format html` for self-contained offline timeline
-reports coloured by local, pushed, or public remote exposure, on top of v0.2's
-reflog, dangling commit, and orphan blob scanning. Next:
-- v0.4: GitHub PR refs and fork networks
+v0.4 (this release) adds opt-in GitHub integration (`swordfish github OWNER/REPO`)
+for PR refs (`refs/pull/*/head` and `merge`) and fork networks with rate-limit
+awareness and resumable state. Next:
 - v1.0: a GitHub Action that says "rotate this key"
 
 Details in [ROADMAP.md](ROADMAP.md).

@@ -1,6 +1,6 @@
 [package]
 name = "swordfish-git"
-version = "0.3.0"
+version = "0.4.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Hunts secrets in git history and tells the story of each leak: when it appeared, when it was removed, and who can still reach it."
@@ -24,9 +24,10 @@ regex = "1.13.1"
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.151"
 sha2 = "0.11.0"
+tempfile = "3.27.0"
 thiserror = "2.0.21"
 toml = "1.1.6"
+ureq = "3.4.2"
 
 [dev-dependencies]
 assert_cmd = "2.2.2"
-tempfile = "3.27.0"

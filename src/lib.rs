@@ -1,5 +1,6 @@
 pub mod detect;
 pub mod entropy;
+pub mod github;
 pub mod history;
 pub mod html;
 pub mod redact;
