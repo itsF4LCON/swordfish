@@ -23,6 +23,7 @@ pub struct ScanOptions {
     pub rules: RuleSet,
     pub max_blob_size: u64,
     pub now: i64,
+    pub refs_only: bool,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -30,6 +31,7 @@ pub struct Stats {
     pub refs: usize,
     pub commits: usize,
     pub unique_blobs: usize,
+    pub orphan_blobs: usize,
     pub scanned_blobs: usize,
     pub skipped_binary: usize,
     pub skipped_too_large: usize,
@@ -71,11 +73,12 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
         .to_path_buf();
     let repository = repository.canonicalize().unwrap_or(repository);
 
-    let graph = history::load_graph(&repo)?;
+    let graph = history::load_graph(&repo, !opts.refs_only)?;
     let shared = repo.into_sync();
     let missing = AtomicUsize::new(0);
 
     let interned = diff_all(&shared, &graph, &missing)?;
+    let orphan_blobs = interned.blobs.len() - interned.orphan_blob_start;
 
     let path_ok: Vec<bool> = interned
         .paths
@@ -89,6 +92,9 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
                 needed[b as usize] |= path_ok[path as usize];
             }
         }
+    }
+    for flag in &mut needed[interned.orphan_blob_start..] {
+        *flag = true;
     }
 
     let detector = Detector::new(opts.rules);
@@ -112,6 +118,7 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
         refs: graph.ref_count(),
         commits: graph.commits.len(),
         unique_blobs: interned.blobs.len(),
+        orphan_blobs,
         ..Stats::default()
     };
     let mut secret_index: HashMap<Vec<u8>, u32> = HashMap::new();
@@ -154,7 +161,13 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
     let rules = detector.rules().clone();
     let mut findings = timeline::build(&graph, &interned, &blob_hits, &secrets, &rules, opts.now);
     findings.sort_by(|a, b| {
-        a.introduced.time.cmp(&b.introduced.time).then_with(|| {
+        let key = |f: &Finding| {
+            (
+                f.introduced.is_none(),
+                f.introduced.as_ref().map(|e| e.time),
+            )
+        };
+        key(a).cmp(&key(b)).then_with(|| {
             crate::redact::fingerprint(&a.secret).cmp(&crate::redact::fingerprint(&b.secret))
         })
     });
@@ -235,6 +248,14 @@ fn diff_all(
     }
     for (path, id) in path_ids {
         interned.paths[id as usize] = path;
+    }
+    interned.orphan_blob_start = interned.blobs.len();
+    for &oid in &graph.odb_blobs {
+        if let std::collections::hash_map::Entry::Vacant(e) = blob_ids.entry(oid) {
+            let next_blob = interned.blobs.len() as u32;
+            e.insert(next_blob);
+            interned.blobs.push(oid);
+        }
     }
     Ok(interned)
 }

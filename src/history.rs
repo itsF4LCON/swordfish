@@ -1,5 +1,6 @@
 use std::cmp::Reverse;
-use std::collections::{BinaryHeap, HashMap};
+use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use anyhow::{Context, Result};
@@ -29,6 +30,8 @@ pub struct Graph {
     pub topo_pos: Vec<u32>,
     pub children: Vec<Vec<u32>>,
     pub tips: Vec<Tip>,
+    pub reflog_tips: Vec<Tip>,
+    pub odb_blobs: Vec<ObjectId>,
     pub head: Option<u32>,
     pub head_name: Option<String>,
     pub missing_parents: usize,
@@ -41,7 +44,7 @@ impl Graph {
     }
 }
 
-pub fn load_graph(repo: &gix::Repository) -> Result<Graph> {
+pub fn load_graph(repo: &gix::Repository, include_dangling: bool) -> Result<Graph> {
     let mut graph = Graph::default();
     let mut tip_ids: Vec<(String, ObjectId)> = Vec::new();
 
@@ -85,40 +88,39 @@ pub fn load_graph(repo: &gix::Repository) -> Result<Graph> {
 
     let mut index: HashMap<ObjectId, u32> = HashMap::new();
     let mut parent_ids: Vec<Vec<ObjectId>> = Vec::new();
-    let mut queue: Vec<ObjectId> = tip_ids.iter().map(|(_, id)| *id).collect();
-    while let Some(id) = queue.pop() {
-        if index.contains_key(&id) {
-            continue;
-        }
-        let commit = match repo.find_commit(id) {
-            Ok(c) => c,
-            Err(_) => {
-                graph.missing_parents += 1;
-                continue;
-            }
-        };
-        let decoded = commit
-            .decode()
-            .map_err(|e| anyhow::anyhow!("cannot decode commit {id}: {e}"))?;
-        let committer = decoded
-            .committer()
-            .map_err(|e| anyhow::anyhow!("commit {id}: bad committer: {e}"))?;
-        let author = decoded
-            .author()
-            .map_err(|e| anyhow::anyhow!("commit {id}: bad author: {e}"))?;
-        let time = committer.seconds();
-        let parents: Vec<ObjectId> = decoded.parents().collect();
-        queue.extend(parents.iter().copied());
-        index.insert(id, graph.commits.len() as u32);
-        parent_ids.push(parents);
-        graph.commits.push(CommitNode {
-            id,
-            tree: decoded.tree(),
-            parents: Vec::new(),
-            time,
-            author_name: author.name.trim().to_str_lossy().into_owned(),
-            author_email: author.email.trim().to_str_lossy().into_owned(),
-        });
+    let ref_roots: Vec<ObjectId> = tip_ids.iter().map(|(_, id)| *id).collect();
+    walk_commits(
+        repo,
+        ref_roots,
+        true,
+        &mut index,
+        &mut parent_ids,
+        &mut graph,
+    )?;
+
+    let mut reflog_tip_ids: Vec<(String, usize, ObjectId)> = Vec::new();
+    if include_dangling {
+        collect_reflog_tips(repo, &mut reflog_tip_ids, &mut graph.warnings);
+        let reflog_roots: Vec<ObjectId> = reflog_tip_ids.iter().map(|(_, _, id)| *id).collect();
+        walk_commits(
+            repo,
+            reflog_roots,
+            false,
+            &mut index,
+            &mut parent_ids,
+            &mut graph,
+        )?;
+
+        let mut dangling_commits: Vec<ObjectId> = Vec::new();
+        collect_odb_objects(repo, &index, &mut dangling_commits, &mut graph)?;
+        walk_commits(
+            repo,
+            dangling_commits,
+            false,
+            &mut index,
+            &mut parent_ids,
+            &mut graph,
+        )?;
     }
 
     for (node, parents) in graph.commits.iter_mut().zip(parent_ids) {
@@ -135,10 +137,204 @@ pub fn load_graph(repo: &gix::Repository) -> Result<Graph> {
     }
     graph.tips.sort_by(|a, b| a.name.cmp(&b.name));
     graph.tips.dedup_by(|a, b| a.name == b.name);
+
+    reflog_tip_ids.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.cmp(&b.1)));
+    for (ref_name, rev_idx, id) in reflog_tip_ids {
+        if let Some(&commit) = index.get(&id) {
+            let name = format!("{ref_name}@{{{rev_idx}}}");
+            if !graph
+                .reflog_tips
+                .iter()
+                .any(|t| t.name == name && t.commit == commit)
+            {
+                graph.reflog_tips.push(Tip { name, commit });
+            }
+        }
+    }
+
     graph.head = head_id.and_then(|id| index.get(&id).copied());
 
     topo_sort(&mut graph);
     Ok(graph)
+}
+
+fn walk_commits(
+    repo: &gix::Repository,
+    roots: Vec<ObjectId>,
+    count_missing_roots: bool,
+    index: &mut HashMap<ObjectId, u32>,
+    parent_ids: &mut Vec<Vec<ObjectId>>,
+    graph: &mut Graph,
+) -> Result<()> {
+    let mut queue: Vec<(ObjectId, bool)> = roots
+        .into_iter()
+        .map(|id| (id, count_missing_roots))
+        .collect();
+    while let Some((id, count_missing)) = queue.pop() {
+        if index.contains_key(&id) {
+            continue;
+        }
+        let commit = match repo.find_commit(id) {
+            Ok(c) => c,
+            Err(_) => {
+                if count_missing {
+                    graph.missing_parents += 1;
+                }
+                continue;
+            }
+        };
+        let decoded = commit
+            .decode()
+            .map_err(|e| anyhow::anyhow!("cannot decode commit {id}: {e}"))?;
+        let committer = decoded
+            .committer()
+            .map_err(|e| anyhow::anyhow!("commit {id}: bad committer: {e}"))?;
+        let author = decoded
+            .author()
+            .map_err(|e| anyhow::anyhow!("commit {id}: bad author: {e}"))?;
+        let time = committer.seconds();
+        let parents: Vec<ObjectId> = decoded.parents().collect();
+        queue.extend(parents.iter().copied().map(|p| (p, true)));
+        index.insert(id, graph.commits.len() as u32);
+        parent_ids.push(parents);
+        graph.commits.push(CommitNode {
+            id,
+            tree: decoded.tree(),
+            parents: Vec::new(),
+            time,
+            author_name: author.name.trim().to_str_lossy().into_owned(),
+            author_email: author.email.trim().to_str_lossy().into_owned(),
+        });
+    }
+    Ok(())
+}
+
+fn collect_reflog_tips(
+    repo: &gix::Repository,
+    out: &mut Vec<(String, usize, ObjectId)>,
+    warnings: &mut Vec<String>,
+) {
+    let mut log_dirs = vec![repo.git_dir().join("logs")];
+    let common_logs = repo.common_dir().join("logs");
+    if common_logs != log_dirs[0] {
+        log_dirs.push(common_logs);
+    }
+
+    let mut seen_refs: HashSet<String> = HashSet::new();
+    for logs_root in log_dirs {
+        if !logs_root.is_dir() {
+            continue;
+        }
+        let mut files = Vec::new();
+        collect_files(&logs_root, &mut files, warnings);
+        for file in files {
+            let Ok(rel) = file.strip_prefix(&logs_root) else {
+                continue;
+            };
+            let ref_name = rel
+                .components()
+                .map(|c| c.as_os_str().to_string_lossy())
+                .collect::<Vec<_>>()
+                .join("/");
+            if !seen_refs.insert(ref_name.clone()) {
+                continue;
+            }
+            let bytes = match std::fs::read(&file) {
+                Ok(b) => b,
+                Err(e) => {
+                    warnings.push(format!("skipping unreadable reflog {ref_name}: {e}"));
+                    continue;
+                }
+            };
+            let mut entries: Vec<(ObjectId, ObjectId)> = Vec::new();
+            for line in gix::refs::file::log::iter::forward(&bytes) {
+                match line {
+                    Ok(l) => entries.push((l.previous_oid(), l.new_oid())),
+                    Err(e) => warnings.push(format!(
+                        "skipping malformed reflog entry in {ref_name}: {e}"
+                    )),
+                }
+            }
+            let total = entries.len();
+            for (i, &(prev_oid, new_oid)) in entries.iter().enumerate() {
+                let rev_idx = total - 1 - i;
+                if !new_oid.is_null() {
+                    out.push((ref_name.clone(), rev_idx, new_oid));
+                }
+                if !prev_oid.is_null() && (i == 0 || entries[i - 1].1 != prev_oid) {
+                    out.push((ref_name.clone(), rev_idx, prev_oid));
+                }
+            }
+        }
+    }
+}
+
+fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, warnings: &mut Vec<String>) {
+    let entries = match std::fs::read_dir(dir) {
+        Ok(e) => e,
+        Err(e) => {
+            warnings.push(format!("skipping unreadable dir {}: {e}", dir.display()));
+            return;
+        }
+    };
+    for entry in entries {
+        let entry = match entry {
+            Ok(e) => e,
+            Err(e) => {
+                warnings.push(format!(
+                    "skipping unreadable entry in {}: {e}",
+                    dir.display()
+                ));
+                continue;
+            }
+        };
+        let path = entry.path();
+        if path.is_dir() {
+            collect_files(&path, out, warnings);
+        } else if path.is_file() {
+            out.push(path);
+        }
+    }
+}
+
+fn collect_odb_objects(
+    repo: &gix::Repository,
+    known_commits: &HashMap<ObjectId, u32>,
+    dangling_commits: &mut Vec<ObjectId>,
+    graph: &mut Graph,
+) -> Result<()> {
+    let iter = repo
+        .objects
+        .store_ref()
+        .iter()
+        .map_err(|e| anyhow::anyhow!("cannot iterate object database: {e}"))?
+        .with_ordering(
+            gix::odb::store::iter::Ordering::PackAscendingOffsetThenLooseLexicographical,
+        );
+    let mut seen: HashSet<ObjectId> = HashSet::new();
+    for oid in iter {
+        let oid = match oid {
+            Ok(id) => id,
+            Err(e) => {
+                graph
+                    .warnings
+                    .push(format!("skipping unreadable odb entry: {e}"));
+                continue;
+            }
+        };
+        if !seen.insert(oid) || known_commits.contains_key(&oid) {
+            continue;
+        }
+        let Ok(header) = repo.find_header(oid) else {
+            continue;
+        };
+        match header.kind() {
+            gix::object::Kind::Commit => dangling_commits.push(oid),
+            gix::object::Kind::Blob => graph.odb_blobs.push(oid),
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn topo_sort(graph: &mut Graph) {

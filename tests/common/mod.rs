@@ -102,6 +102,18 @@ impl Fixture {
             rules,
             max_blob_size,
             now,
+            refs_only: false,
+        })
+        .expect("scan")
+    }
+
+    pub fn scan_refs_only(&self, now: i64) -> ScanResult {
+        swordfish_git::scan(ScanOptions {
+            path: self.path().to_path_buf(),
+            rules: RuleSet::builtin(),
+            max_blob_size: DEFAULT_MAX_BLOB_SIZE,
+            now,
+            refs_only: true,
         })
         .expect("scan")
     }

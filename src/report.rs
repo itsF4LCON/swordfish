@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::redact::{fingerprint, redact};
 use crate::scan::ScanResult;
-use crate::timeline::{Event, Finding, Status};
+use crate::timeline::{Event, Finding, ReachableVia, Status};
 
 pub const SCHEMA_VERSION: u32 = 1;
 
@@ -30,6 +30,7 @@ pub struct StatsJson {
     pub refs: usize,
     pub commits: usize,
     pub unique_blobs: usize,
+    pub orphan_blobs: usize,
     pub scanned_blobs: usize,
     pub skipped_binary: usize,
     pub skipped_too_large: usize,
@@ -47,10 +48,12 @@ pub struct FindingJson {
     pub secret: String,
     pub redacted: bool,
     pub status: &'static str,
-    pub introduced: IntroducedJson,
+    pub reachable_via: &'static str,
+    pub introduced: Option<IntroducedJson>,
     pub removed: Option<RemovedJson>,
-    pub exposure_days: f64,
+    pub exposure_days: Option<f64>,
     pub refs: Vec<String>,
+    pub reflogs: Vec<String>,
     pub locations: Vec<LocationJson>,
 }
 
@@ -79,7 +82,7 @@ pub struct RemovedJson {
 
 #[derive(Debug, Serialize)]
 pub struct LocationJson {
-    pub path: String,
+    pub path: Option<String>,
     pub blob: String,
     pub line: u32,
 }
@@ -89,6 +92,15 @@ pub fn status_str(status: Status) -> &'static str {
         Status::LiveInHead => "live_in_head",
         Status::LiveOnOtherRef => "live_on_other_ref",
         Status::RemovedButInHistory => "removed_but_in_history",
+        Status::UnreachableOnly => "unreachable_only",
+    }
+}
+
+pub fn reachable_via_str(via: ReachableVia) -> &'static str {
+    match via {
+        ReachableVia::Refs => "refs",
+        ReachableVia::Reflog => "reflog",
+        ReachableVia::Dangling => "dangling",
     }
 }
 
@@ -113,13 +125,14 @@ impl Report {
                     secret: display_secret(f, show_secrets),
                     redacted: !show_secrets,
                     status: status_str(f.status),
-                    introduced: IntroducedJson {
-                        commit: f.introduced.commit.to_string(),
-                        author: author(&f.introduced),
-                        date: rfc3339(f.introduced.time),
-                        path: f.introduced.path.clone(),
-                        line: f.introduced.line,
-                    },
+                    reachable_via: reachable_via_str(f.reachable_via),
+                    introduced: f.introduced.as_ref().map(|intro| IntroducedJson {
+                        commit: intro.commit.to_string(),
+                        author: author(intro),
+                        date: rfc3339(intro.time),
+                        path: intro.path.clone(),
+                        line: intro.line,
+                    }),
                     removed: f.removed.as_ref().map(|r| RemovedJson {
                         commit: r.commit.to_string(),
                         author: author(r),
@@ -128,6 +141,7 @@ impl Report {
                     }),
                     exposure_days: f.exposure_days,
                     refs: f.refs.clone(),
+                    reflogs: f.reflogs.clone(),
                     locations: f
                         .locations
                         .iter()
@@ -154,6 +168,7 @@ impl Report {
                 refs: s.refs,
                 commits: s.commits,
                 unique_blobs: s.unique_blobs,
+                orphan_blobs: s.orphan_blobs,
                 scanned_blobs: s.scanned_blobs,
                 skipped_binary: s.skipped_binary,
                 skipped_too_large: s.skipped_too_large,
@@ -268,11 +283,16 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
         report.repository,
         st.dim(&format!("(HEAD → {head})"))
     );
+    let orphan_note = if s.orphan_blobs > 0 {
+        format!(", {} orphan", s.orphan_blobs)
+    } else {
+        String::new()
+    };
     let _ = writeln!(
         out,
         "{}",
         st.dim(&format!(
-            "scanned {} commits across {} refs · {} unique blobs ({} scanned, {} binary, {} too large, {} allowlisted, {} missing) · {} ms",
+            "scanned {} commits across {} refs · {} unique blobs ({} scanned, {} binary, {} too large, {} allowlisted, {} missing{orphan_note}) · {} ms",
             s.commits,
             s.refs,
             s.unique_blobs,
@@ -296,6 +316,7 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
     for (i, f) in report.findings.iter().enumerate() {
         let in_head = f.status == status_str(Status::LiveInHead);
         let other_ref = f.status == status_str(Status::LiveOnOtherRef);
+        let unreachable = f.status == status_str(Status::UnreachableOnly);
         let live = in_head || other_ref;
         let marker = if live {
             st.red("●")
@@ -314,74 +335,88 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
             st.red("LIVE IN HEAD")
         } else if other_ref {
             st.red("LIVE ON ANOTHER REF (not in HEAD)")
+        } else if unreachable {
+            if f.reachable_via == reachable_via_str(ReachableVia::Reflog) {
+                st.yellow("UNREACHABLE FROM REFS (still in reflog)")
+            } else {
+                st.yellow("UNREACHABLE FROM REFS (dangling object)")
+            }
         } else {
             st.yellow("REMOVED, BUT STILL IN HISTORY (rotate this key)")
         };
         let _ = writeln!(out, "  {}  {status}", label("status"));
-        let intro = &f.introduced;
-        let _ = writeln!(
-            out,
-            "  {}  {}  {}  {} <{}>",
-            label("introduced"),
-            human_date(&intro.date),
-            st.bold(&intro.commit[..10]),
-            intro.author.name,
-            intro.author.email
-        );
-        let at = match intro.line {
-            Some(line) => format!("{}:{line}", intro.path),
-            None => intro.path.clone(),
-        };
-        let _ = writeln!(out, "  {}  {at}", label(""));
-        match &f.removed {
-            Some(r) => {
+        if let Some(intro) = &f.introduced {
+            let _ = writeln!(
+                out,
+                "  {}  {}  {}  {} <{}>",
+                label("introduced"),
+                human_date(&intro.date),
+                st.bold(&intro.commit[..10]),
+                intro.author.name,
+                intro.author.email
+            );
+            let at = match intro.line {
+                Some(line) => format!("{}:{line}", intro.path),
+                None => intro.path.clone(),
+            };
+            let _ = writeln!(out, "  {}  {at}", label(""));
+            match &f.removed {
+                Some(r) => {
+                    let _ = writeln!(
+                        out,
+                        "  {}  {}  {}  {} <{}>  {}",
+                        label("removed"),
+                        human_date(&r.date),
+                        st.bold(&r.commit[..10]),
+                        r.author.name,
+                        r.author.email,
+                        st.dim(&format!("from {}", r.path))
+                    );
+                }
+                None => {
+                    let _ = writeln!(out, "  {}  {}", label("removed"), st.dim("never"));
+                }
+            }
+            if let Some(days) = f.exposure_days {
                 let _ = writeln!(
                     out,
-                    "  {}  {}  {}  {} <{}>  {}",
-                    label("removed"),
-                    human_date(&r.date),
-                    st.bold(&r.commit[..10]),
-                    r.author.name,
-                    r.author.email,
-                    st.dim(&format!("from {}", r.path))
+                    "  {}  {:.2} days{}",
+                    label("exposed"),
+                    days,
+                    if live || f.removed.is_none() {
+                        " and counting"
+                    } else {
+                        ""
+                    }
                 );
             }
-            None => {
-                let _ = writeln!(out, "  {}  {}", label("removed"), st.dim("never"));
+            if let Some(start) = history_start {
+                let bar = exposure_bar(start, now, intro, &f.removed, live);
+                let painted = if live { st.red(&bar) } else { st.yellow(&bar) };
+                let _ = writeln!(out, "  {}  {painted}", label("timeline"));
             }
-        }
-        let _ = writeln!(
-            out,
-            "  {}  {:.2} days{}",
-            label("exposed"),
-            f.exposure_days,
-            if live || f.removed.is_none() {
-                " and counting"
-            } else {
-                ""
-            }
-        );
-        if let Some(start) = history_start {
-            let bar = exposure_bar(start, now, f, live);
-            let painted = if live { st.red(&bar) } else { st.yellow(&bar) };
-            let _ = writeln!(out, "  {}  {painted}", label("timeline"));
-        }
-        let refs = if f.refs.is_empty() {
-            st.dim("none")
         } else {
+            let _ = writeln!(
+                out,
+                "  {}  {}",
+                label("introduced"),
+                st.dim("unknown (orphan blob — never committed)")
+            );
+        }
+        let reachable = if !f.refs.is_empty() {
             summarize(&f.refs, MAX_LISTED, &st)
+        } else if !f.reflogs.is_empty() {
+            format!("reflog: {}", summarize(&f.reflogs, MAX_LISTED, &st))
+        } else {
+            st.dim("dangling object (unreachable from refs/reflog)")
         };
-        let _ = writeln!(out, "  {}  {refs}", label("reachable"));
+        let _ = writeln!(out, "  {}  {reachable}", label("reachable"));
         let seen: Vec<String> = f
             .locations
             .iter()
-            .map(|l| {
-                format!(
-                    "{}:{} {}",
-                    l.path,
-                    l.line,
-                    st.dim(&format!("({})", &l.blob[..8]))
-                )
+            .map(|l| match &l.path {
+                Some(p) => format!("{p}:{} {}", l.line, st.dim(&format!("({})", &l.blob[..8]))),
+                None => format!("blob {}:{} {}", &l.blob[..10], l.line, st.dim("(orphan)")),
             })
             .collect();
         let _ = writeln!(
@@ -400,9 +435,18 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
             .filter(|f| f.status == status_str(status))
             .count()
     };
+    let unreachable_count = count(Status::UnreachableOnly);
+    let unreachable_part = if unreachable_count > 0 {
+        format!(
+            ", {}",
+            st.yellow(&format!("{unreachable_count} unreachable only"))
+        )
+    } else {
+        String::new()
+    };
     let _ = writeln!(
         out,
-        "{} {}, {}, {}",
+        "{} {}, {}, {}{unreachable_part}",
         st.bold(&format!(
             "{total} secret{} found:",
             if total == 1 { "" } else { "s" }
@@ -433,14 +477,20 @@ fn human_date(rfc: &str) -> String {
     format!("{} {} UTC", &rfc[..10], &rfc[11..16])
 }
 
-fn exposure_bar(history_start: i64, now: i64, f: &FindingJson, live: bool) -> String {
+fn exposure_bar(
+    history_start: i64,
+    now: i64,
+    intro: &IntroducedJson,
+    removed: &Option<RemovedJson>,
+    live: bool,
+) -> String {
     let span = (now - history_start).max(1) as f64;
     let pos = |t: i64| -> usize {
         let frac = ((t - history_start) as f64 / span).clamp(0.0, 1.0);
         (frac * (BAR_WIDTH as f64 - 1.0)).round() as usize
     };
-    let start = pos(parse_rfc3339(&f.introduced.date));
-    let end = match (&f.removed, live) {
+    let start = pos(parse_rfc3339(&intro.date));
+    let end = match (removed, live) {
         (Some(r), false) => pos(parse_rfc3339(&r.date)),
         _ => BAR_WIDTH - 1,
     };

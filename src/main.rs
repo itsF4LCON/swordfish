@@ -44,6 +44,10 @@ struct ScanArgs {
 
     #[arg(long)]
     show_secrets: bool,
+
+    /// Only scan commits reachable from refs (skip reflog and dangling objects)
+    #[arg(long)]
+    refs_only: bool,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -79,6 +83,7 @@ fn run(args: ScanArgs) -> anyhow::Result<u8> {
         rules,
         max_blob_size: args.max_blob_size,
         now,
+        refs_only: args.refs_only,
     })?;
     for w in &result.warnings {
         eprintln!("swordfish: warning: {w}");

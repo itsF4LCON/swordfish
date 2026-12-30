@@ -144,6 +144,32 @@ fn scan_does_not_modify_the_repository() {
     assert_eq!(before, snapshot(fx.path()));
 }
 
+#[test]
+fn refs_only_flag_skips_orphan_blobs_and_pretty_renders_orphans() {
+    let fx = Fixture::new();
+    fx.commit("HEAD", &[], &[("README.md", b"clean\n")], T0, "Alice");
+    let content = format!("AWS_ACCESS_KEY_ID={}\n", aws_key());
+    fx.repo.write_blob(content.as_bytes()).unwrap();
+
+    // Default scan finds the orphan blob and renders it in pretty output
+    let out = swordfish().arg("scan").arg(fx.path()).output().unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("UNREACHABLE FROM REFS (dangling object)"));
+    assert!(stdout.contains("orphan blob"));
+    assert!(stdout.contains("1 unreachable only"));
+    assert!(!stdout.contains(&aws_key()));
+
+    // --refs-only skips orphan blobs and exits 0
+    let out = swordfish()
+        .args(["scan", "--refs-only"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(0));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("No secrets found."));
+}
+
 fn snapshot(root: &std::path::Path) -> Vec<(String, u64, std::time::SystemTime)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

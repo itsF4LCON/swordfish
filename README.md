@@ -14,7 +14,8 @@ swordfish tells you **the story of each leak**:
 - **how long it was exposed:** in days
 - **who can still reach it:** the branches and tags that contain it today
 - **its status:** `live_in_head`, `live_on_other_ref` (gone from HEAD but
-  still on another branch), or `removed_but_in_history` ("rotate this key")
+  still on another branch), `removed_but_in_history` ("rotate this key"), or
+  `unreachable_only` (only reachable from the reflog or dangling objects)
 
 swordfish is **read-only** (it never writes to the repo it scans) and makes
 **no network calls**.
@@ -33,7 +34,7 @@ the binary is `swordfish`.
 ## Usage
 
 ```sh
-swordfish scan [PATH] [--format pretty|json] [--rules FILE] [--max-blob-size N] [--show-secrets]
+swordfish scan [PATH] [--format pretty|json] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only]
 ```
 
 | option | meaning |
@@ -43,6 +44,7 @@ swordfish scan [PATH] [--format pretty|json] [--rules FILE] [--max-blob-size N] 
 | `--rules FILE` | extra rules in a gitleaks-compatible TOML subset, added to the built-in rules |
 | `--max-blob-size N` | skip blobs larger than N bytes (default 1048576) |
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
+| `--refs-only` | only scan commits reachable from refs (skip reflog and dangling objects) |
 
 Exit codes: **0** no findings, **1** findings, **2** error. Drop it straight
 into CI.
@@ -175,8 +177,9 @@ providers out of the box. Methodology and full tables are in
 
 ## Roadmap
 
-v0.1 (this release) walks every commit reachable from any ref. Next:
-- v0.2: deleted branches via the reflog, and dangling objects
+v0.2 (this release) walks every commit reachable from any ref, reflog entry
+(including `HEAD` and older `stash@{n}` entries), or dangling object, plus
+orphan blobs never attached to a commit. Next:
 - v0.3: self-contained HTML timeline report
 - v0.4: GitHub PR refs and fork networks
 - v1.0: a GitHub Action that says "rotate this key"

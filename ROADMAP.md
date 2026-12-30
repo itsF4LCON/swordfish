@@ -316,24 +316,24 @@ Acceptance criteria:
 - `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
   `cargo test` pass in CI.
 
-### v0.2: deleted branches, reflog, dangling objects
+### v0.2: deleted branches, reflog, dangling objects (done)
 
 Tasks:
-- Add every reflog entry (including `HEAD`'s) as an extra tip. The commits
-  they reach join the graph with an `origin: reflog` marker.
-- Enumerate all objects in the odb (loose and packed). Commits nobody
+- [x] Add every reflog entry (including `HEAD`'s) as an extra tip. The commits
+  they reach join the graph as reflog tips.
+- [x] Enumerate all objects in the odb (loose and packed). Commits nobody
   references become extra tips. Blobs no tree references at all are scanned as
   "orphan blobs", with no path and no commit.
-- Optionally scan stash entries explicitly, beyond `refs/stash`.
-- Status classification:
+- [x] Scan stash entries beyond `refs/stash` via `logs/refs/stash`.
+- [x] Status classification:
   - `live_in_head`
   - `live_on_other_ref`
   - `removed_but_in_history` (reachable from a ref)
   - `unreachable_only`: only reachable from the reflog or dangling objects,
     so it disappears on `git gc --prune` but still sits in local clones and
     possibly on the server.
-- Add a `reachable_via` field (`refs` | `reflog` | `dangling`), a minor
-  schema addition.
+- [x] Add `reachable_via` (`refs` | `reflog` | `dangling`) and `reflogs`
+  fields, plus `--refs-only` to opt out.
 
 Acceptance criteria:
 - A secret on a branch that was created and then deleted is reported as

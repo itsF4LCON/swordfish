@@ -19,6 +19,7 @@ pub struct Hit {
 pub struct Interned {
     pub paths: Vec<BString>,
     pub blobs: Vec<ObjectId>,
+    pub orphan_blob_start: usize,
     pub changes: Vec<Vec<(u32, Option<u32>)>>,
 }
 
@@ -33,6 +34,14 @@ pub enum Status {
     LiveInHead,
     LiveOnOtherRef,
     RemovedButInHistory,
+    UnreachableOnly,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReachableVia {
+    Refs,
+    Reflog,
+    Dangling,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -47,7 +56,7 @@ pub struct Event {
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Location {
-    pub path: String,
+    pub path: Option<String>,
     pub blob: ObjectId,
     pub line: u32,
 }
@@ -57,10 +66,12 @@ pub struct Finding {
     pub secret: Vec<u8>,
     pub rule: usize,
     pub status: Status,
-    pub introduced: Event,
+    pub reachable_via: ReachableVia,
+    pub introduced: Option<Event>,
     pub removed: Option<Event>,
-    pub exposure_days: f64,
+    pub exposure_days: Option<f64>,
     pub refs: Vec<String>,
+    pub reflogs: Vec<String>,
     pub locations: Vec<Location>,
 }
 
@@ -69,7 +80,9 @@ struct Timeline {
     intro: u32,
     removed: Option<(u32, u32)>,
     refs: Vec<String>,
+    reflogs: Vec<String>,
     status: Status,
+    reachable_via: ReachableVia,
 }
 
 type Entries = Arc<Vec<(u32, u32)>>;
@@ -112,7 +125,7 @@ pub fn build(
     rules: &RuleSet,
     now: i64,
 ) -> Vec<Finding> {
-    if secrets.is_empty() || graph.commits.is_empty() {
+    if secrets.is_empty() {
         return Vec::new();
     }
     let n = graph.commits.len();
@@ -174,6 +187,19 @@ pub fn build(
     let mut adds: Vec<Vec<u32>> = vec![Vec::new(); n_secrets];
     let mut removes: Vec<Vec<(u32, u32)>> = vec![Vec::new(); n_secrets];
     let mut locations: Vec<BTreeSet<(u32, u32, u32)>> = vec![BTreeSet::new(); n_secrets];
+    let mut orphan_locations: Vec<BTreeSet<(u32, u32)>> = vec![BTreeSet::new(); n_secrets];
+    for (blob_idx, hits) in blob_hits
+        .iter()
+        .enumerate()
+        .take(interned.blobs.len())
+        .skip(interned.orphan_blob_start)
+    {
+        for &h in hits {
+            if rules.rules[h.rule].path.is_none() {
+                orphan_locations[h.secret as usize].insert((blob_idx as u32, h.line));
+            }
+        }
+    }
     for &c in &graph.topo {
         let ci = c as usize;
         let parents = &graph.commits[ci].parents;
@@ -246,43 +272,64 @@ pub fn build(
                 pool.into_iter().min_by_key(|&(c, _)| order_key(c))
             };
             let reach = descendants(graph, &adds[s]);
-            let refs = graph
+            let refs: Vec<String> = graph
                 .tips
                 .iter()
                 .filter(|t| reach[t.commit as usize])
                 .map(|t| t.name.clone())
                 .collect();
+            let mut reflogs: Vec<String> = if refs.is_empty() {
+                graph
+                    .reflog_tips
+                    .iter()
+                    .filter(|t| reach[t.commit as usize])
+                    .map(|t| t.name.clone())
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            reflogs.dedup();
             let has = |c: u32| present[c as usize].binary_search(&(s as u32)).is_ok();
-            let status = if live {
-                Status::LiveInHead
+            let (status, reachable_via) = if live {
+                (Status::LiveInHead, ReachableVia::Refs)
             } else if graph
                 .tips
                 .iter()
                 .any(|t| is_branch(&t.name) && has(t.commit))
             {
-                Status::LiveOnOtherRef
+                (Status::LiveOnOtherRef, ReachableVia::Refs)
+            } else if !refs.is_empty() {
+                (Status::RemovedButInHistory, ReachableVia::Refs)
+            } else if !reflogs.is_empty() {
+                (Status::UnreachableOnly, ReachableVia::Reflog)
             } else {
-                Status::RemovedButInHistory
+                (Status::UnreachableOnly, ReachableVia::Dangling)
             };
             Some(Timeline {
                 secret: s,
                 intro,
                 removed,
                 refs,
+                reflogs,
                 status,
+                reachable_via,
             })
         })
         .collect();
 
     let mut findings = Vec::new();
+    let mut emitted = vec![false; n_secrets];
     for t in per_secret.into_iter().flatten() {
         let Timeline {
             secret: s,
             intro,
             removed,
             refs,
+            reflogs,
             status,
+            reachable_via,
         } = t;
+        emitted[s] = true;
         let secret_id = s as u32;
         let changes = &interned.changes[intro as usize];
         let intro_entry = entries[intro as usize]
@@ -322,7 +369,7 @@ pub fn build(
         });
 
         let end = match (status, &removed) {
-            (Status::RemovedButInHistory, Some(r)) => r.time,
+            (Status::RemovedButInHistory | Status::UnreachableOnly, Some(r)) => r.time,
             _ => now,
         };
         let exposure_days =
@@ -331,21 +378,55 @@ pub fn build(
         let mut locs: Vec<Location> = locations[s]
             .iter()
             .map(|&(path, blob, line)| Location {
-                path: path_string(interned, path),
+                path: Some(path_string(interned, path)),
                 blob: interned.blobs[blob as usize],
                 line,
             })
             .collect();
+        locs.extend(orphan_locations[s].iter().map(|&(blob, line)| Location {
+            path: None,
+            blob: interned.blobs[blob as usize],
+            line,
+        }));
         locs.sort();
 
         findings.push(Finding {
             secret: secrets[s].value.clone(),
             rule: secrets[s].rule,
             status,
-            introduced,
+            reachable_via,
+            introduced: Some(introduced),
             removed,
-            exposure_days,
+            exposure_days: Some(exposure_days),
             refs,
+            reflogs,
+            locations: locs,
+        });
+    }
+
+    for (s, locs) in orphan_locations.iter().enumerate() {
+        if emitted[s] || locs.is_empty() {
+            continue;
+        }
+        let mut locs: Vec<Location> = locs
+            .iter()
+            .map(|&(blob, line)| Location {
+                path: None,
+                blob: interned.blobs[blob as usize],
+                line,
+            })
+            .collect();
+        locs.sort();
+        findings.push(Finding {
+            secret: secrets[s].value.clone(),
+            rule: secrets[s].rule,
+            status: Status::UnreachableOnly,
+            reachable_via: ReachableVia::Dangling,
+            introduced: None,
+            removed: None,
+            exposure_days: None,
+            refs: Vec::new(),
+            reflogs: Vec::new(),
             locations: locs,
         });
     }
