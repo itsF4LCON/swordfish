@@ -152,10 +152,14 @@ The full schema and the exact timeline definitions are in
 
 ## Built-in rules
 
-AWS access key IDs and secret keys, GitHub classic and fine-grained tokens,
-Slack tokens and webhooks, Stripe secret keys, Google API keys, private key
-blocks, JWTs, and a generic high-entropy assignment rule. Published example
-values such as `AKIAIOSFODNN7EXAMPLE` are allowlisted.
+30 built-in rules covering AWS access key IDs and secret keys, GitHub classic
+and fine-grained tokens, Slack tokens and webhooks, Stripe secret keys, Google
+API keys, OpenAI, Anthropic, GitLab, SendGrid, Twilio, npm, PyPI, Shopify,
+DigitalOcean, Databricks, Hugging Face, Linear, Supabase, Postman, HashiCorp
+Vault, Discord webhooks, `age` secret keys, crates.io tokens, database URLs
+with embedded passwords, private key blocks, JWTs, and a generic high-entropy
+assignment rule. Published example values such as `AKIAIOSFODNN7EXAMPLE` are
+allowlisted. See [docs/RULES.md](docs/RULES.md) for the frozen `rules` v1 spec.
 
 ### Custom rules
 
@@ -193,18 +197,20 @@ runs a hyperfine comparison against gitleaks; see [bench/README.md](bench/README
 
 ## Accuracy
 
-On a labeled synthetic corpus (fake secrets planted across branches, tags,
-deleted files and merge commits, plus decoys), swordfish achieves **94.3%
-in-scope recall**, **99.5% precision** (`0.968` F1, 0/57 decoys flagged), and
-**100.0% leak timeline accuracy** (206/206 exact matches on `status`,
-`introduced`, `removed`, `exposure_days`, `refs`, and `locations`) on the
-default seed (`20261009`).
+On the labeled synthetic corpus (238 fake secrets planted across branches, tags,
+deleted files, merge commits, and unreachable/reflog commits, plus 57 decoys)
+for default seed `20261009`, swordfish v1.0 achieves:
 
-In head-to-head comparison with gitleaks 8.30.1, gitleaks needs
-`--log-opts="--all -m"` to see secrets that exist only in a merge commit;
-swordfish finds them without a flag, while gitleaks covers more third-party
-providers out of the box. Methodology and full tables are in
-[bench/accuracy/](bench/accuracy/README.md).
+- **94.3%** in-scope recall (100.0% on merge-commit-only secrets, **100.0%** on
+  unreachable/reflog commits)
+- **100.0%** recall across all 10 third-party provider families (50/50: OpenAI,
+  Anthropic, GitLab, SendGrid, Twilio, npm, PyPI, Shopify, DigitalOcean,
+  Databricks)
+- **99.5% precision** (`220/221`, **0/57** decoys flagged, `0.969` F1)
+- **100.0% leak timeline accuracy** (216/216 exact matches on `status`,
+  `introduced`, `removed`, `exposure_days`, `refs`, and `locations`)
+
+Methodology and full tables are in [bench/accuracy/](bench/accuracy/README.md).
 
 ## Roadmap & Stability
 

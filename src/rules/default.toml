@@ -77,6 +77,140 @@ entropy = 3.0
 keywords = ["eyj"]
 
 [[rules]]
+id = "openai-api-key"
+description = "OpenAI API key"
+regex = '''\b(sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{20,200}|sk-[A-Za-z0-9]{20}T3BlbkFJ[A-Za-z0-9]{20})\b'''
+entropy = 3.0
+keywords = ["sk-proj-", "sk-svcacct-", "sk-admin-", "t3blbkfj"]
+
+[[rules]]
+id = "anthropic-api-key"
+description = "Anthropic API key"
+regex = '''\b(sk-ant-(?:api03|admin01)-[A-Za-z0-9_-]{80,120})\b'''
+entropy = 3.0
+keywords = ["sk-ant-"]
+
+[[rules]]
+id = "gitlab-pat"
+description = "GitLab personal, project, group, or deploy token"
+regex = '''\b((?:glpat|glptt|gldt|glrt|gloas)-[A-Za-z0-9_-]{20,64})\b'''
+entropy = 3.0
+keywords = ["glpat-", "glptt-", "gldt-", "glrt-", "gloas-"]
+
+[[rules]]
+id = "sendgrid-api-key"
+description = "SendGrid API key"
+regex = '''\b(SG\.[A-Za-z0-9_-]{22}\.[A-Za-z0-9_-]{43})\b'''
+entropy = 3.0
+keywords = ["sg."]
+
+[[rules]]
+id = "twilio-api-key"
+description = "Twilio API key"
+regex = '''\b(SK[0-9a-f]{32})\b'''
+entropy = 3.0
+keywords = ["sk"]
+
+[[rules]]
+id = "npm-token"
+description = "npm access token"
+regex = '''\b(npm_[A-Za-z0-9]{36})\b'''
+entropy = 3.0
+keywords = ["npm_"]
+
+[[rules]]
+id = "pypi-token"
+description = "PyPI API token"
+regex = '''\b(pypi-AgEIcHlwaS5vcmc[A-Za-z0-9_-]{50,200})\b'''
+entropy = 3.0
+keywords = ["pypi-ageichlwas5vcmc"]
+
+[[rules]]
+id = "shopify-token"
+description = "Shopify access or shared secret token"
+regex = '''\b(shp(?:at|ca|pa|ss)_[0-9a-fA-F]{32})\b'''
+entropy = 3.0
+keywords = ["shpat_", "shpca_", "shppa_", "shpss_"]
+
+[[rules]]
+id = "digitalocean-token"
+description = "DigitalOcean personal, OAuth, or refresh token"
+regex = '''\b(do[por]_v1_[0-9a-f]{64})\b'''
+entropy = 3.0
+keywords = ["dop_v1_", "doo_v1_", "dor_v1_"]
+
+[[rules]]
+id = "databricks-token"
+description = "Databricks personal access token"
+regex = '''\b(dapi[0-9a-f]{32}(?:-\d)?)\b'''
+entropy = 3.0
+keywords = ["dapi"]
+
+[[rules]]
+id = "huggingface-token"
+description = "Hugging Face access token"
+regex = '''\b(hf_[A-Za-z]{34})\b'''
+entropy = 3.0
+keywords = ["hf_"]
+
+[[rules]]
+id = "linear-api-key"
+description = "Linear API key"
+regex = '''\b(lin_api_[A-Za-z0-9]{40})\b'''
+entropy = 3.0
+keywords = ["lin_api_"]
+
+[[rules]]
+id = "supabase-secret-key"
+description = "Supabase access or secret API key"
+regex = '''\b((?:sbp|sb_secret)_[A-Za-z0-9_-]{24,64})\b'''
+entropy = 3.0
+keywords = ["sbp_", "sb_secret_"]
+
+[[rules]]
+id = "postman-api-key"
+description = "Postman API key"
+regex = '''\b(PMAK-[0-9a-f]{24}-[0-9a-f]{34})\b'''
+entropy = 3.0
+keywords = ["pmak-"]
+
+[[rules]]
+id = "hashicorp-vault-token"
+description = "HashiCorp Vault service or batch token"
+regex = '''\b((?:hvs|hvb)\.[A-Za-z0-9_-]{24,120})\b'''
+entropy = 3.0
+keywords = ["hvs.", "hvb."]
+
+[[rules]]
+id = "discord-webhook-url"
+description = "Discord webhook URL"
+regex = '''(https://(?:ptb\.|canary\.)?discord(?:app)?\.com/api/webhooks/[0-9]{17,20}/[A-Za-z0-9_-]{60,70})'''
+keywords = ["discord.com/api/webhooks", "discordapp.com/api/webhooks"]
+
+[[rules]]
+id = "age-secret-key"
+description = "age encryption secret key"
+regex = '''\b(AGE-SECRET-KEY-1[QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L]{58})\b'''
+keywords = ["age-secret-key-1"]
+
+[[rules]]
+id = "crates-io-token"
+description = "crates.io API token"
+regex = '''\b(cio[A-Za-z0-9]{32})\b'''
+entropy = 3.5
+keywords = ["cio"]
+
+[[rules]]
+id = "database-url-password"
+description = "Database or broker connection string with embedded password"
+regex = '''(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^:/@\s'"]{1,64}:([^/@\s'"]{8,128})@[^\s'"]+'''
+entropy = 3.0
+keywords = ["://"]
+
+[rules.allowlist]
+stopwords = ["example", "password", "changeme", "placeholder", "secret", "dummy", "${", "<"]
+
+[[rules]]
 id = "generic-api-key"
 description = "Generic high-entropy secret assignment"
 regex = '''(?i-u)(?:access|auth|api|credential|creds|key|passwd|password|secret|token)[a-z0-9_.-]{0,20}[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\s'"`=]{0,5}([0-9a-z\-_.=+/!@#$%^&*]{10,200})(?:['"`\s;,]|\\[nr]|$)'''

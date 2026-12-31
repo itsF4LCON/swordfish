@@ -729,4 +729,81 @@ mod tests {
         assert!(!escaped.contains('>'));
         assert!(!escaped.contains('&'));
     }
+
+    #[test]
+    fn renders_1000_findings_quickly_and_validly() {
+        use crate::report::{Author, IntroducedJson, LocationJson, StatsJson, Tool};
+        let findings: Vec<FindingJson> = (0..1000)
+            .map(|i| FindingJson {
+                fingerprint: format!("{i:064x}"),
+                rule_id: "aws-access-key-id".to_string(),
+                description: "AWS access key ID".to_string(),
+                secret: "AKIA****".to_string(),
+                redacted: true,
+                status: if i % 3 == 0 {
+                    "live_in_head"
+                } else if i % 3 == 1 {
+                    "removed_but_in_history"
+                } else {
+                    "unreachable_only"
+                },
+                reachable_via: if i % 3 == 2 { "dangling" } else { "refs" },
+                introduced: (i % 10 != 0).then(|| IntroducedJson {
+                    commit: format!("{i:040x}"),
+                    author: Author {
+                        name: "Alice".to_string(),
+                        email: "alice@example.com".to_string(),
+                    },
+                    date: "2025-01-01T00:00:00Z".to_string(),
+                    path: format!("src/file_{i}.env"),
+                    line: Some(1),
+                }),
+                removed: None,
+                exposure_days: (i % 10 != 0).then_some(30.0),
+                refs: if i % 4 == 0 {
+                    vec!["refs/remotes/origin/main".to_string()]
+                } else {
+                    vec!["refs/heads/main".to_string()]
+                },
+                reflogs: Vec::new(),
+                locations: vec![LocationJson {
+                    path: (i % 10 != 0).then(|| format!("src/file_{i}.env")),
+                    blob: format!("{i:040x}"),
+                    line: 1,
+                }],
+                verification: None,
+            })
+            .collect();
+        let report = Report {
+            schema_version: 1,
+            tool: Tool {
+                name: "swordfish",
+                version: env!("CARGO_PKG_VERSION"),
+            },
+            repository: "/tmp/stress".to_string(),
+            head: Some("refs/heads/main".to_string()),
+            generated_at: "2025-02-01T00:00:00Z".to_string(),
+            stats: StatsJson {
+                refs: 2,
+                commits: 1000,
+                unique_blobs: 1000,
+                orphan_blobs: 100,
+                scanned_blobs: 1000,
+                skipped_binary: 0,
+                skipped_too_large: 0,
+                skipped_allowlisted: 0,
+                skipped_missing: 0,
+                findings: findings.len(),
+                elapsed_ms: 42,
+            },
+            findings,
+        };
+        let public: HashSet<String> = ["origin".to_string()].into_iter().collect();
+        let started = std::time::Instant::now();
+        let html = render_html(&report, Some(1_735_689_600), 1_738_368_000, &public, false);
+        assert!(started.elapsed().as_secs() < 2);
+        assert!(html.starts_with("<!DOCTYPE html>"));
+        assert!(html.contains("</html>"));
+        assert!(html.contains("\"findings\":1000"));
+    }
 }

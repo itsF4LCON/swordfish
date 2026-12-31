@@ -301,4 +301,126 @@ mod tests {
             vec![("n".into(), "n0kw1234".into(), 1)]
         );
     }
+
+    #[test]
+    fn finds_expanded_provider_rules_without_false_positives() {
+        let d = Detector::new(RuleSet::builtin());
+        let cases = vec![
+            (
+                "openai-api-key",
+                format!(
+                    "sk-proj-{}T3BlbkFJ{}",
+                    "Ab12Cd34Ef56Gh78Ij90Kl12", "Mn34Op56Qr78St90Uv12Wx34"
+                ),
+            ),
+            (
+                "anthropic-api-key",
+                format!(
+                    "sk-ant-api03-{}{}{}AA",
+                    "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56",
+                    "Qr78St90Uv12Wx34Yz56Ab78Cd90Ef12",
+                    "Gh34Ij56Kl78Mn90Op12Qr34St56U"
+                ),
+            ),
+            ("gitlab-pat", format!("glpat-{}", "Ab12Cd34Ef56Gh78Ij90")),
+            (
+                "sendgrid-api-key",
+                format!(
+                    "SG.{}.{}",
+                    "Ab12Cd34Ef56Gh78Ij90Kl", "Mn34Op56Qr78St90Uv12Wx34Yz56Ab78Cd90Ef12Gh3"
+                ),
+            ),
+            (
+                "twilio-api-key",
+                format!("SK{}", "a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+            ),
+            (
+                "npm-token",
+                format!("npm_{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78"),
+            ),
+            (
+                "pypi-token",
+                format!(
+                    "pypi-AgEIcHlwaS5vcmc{}{}",
+                    "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56", "Qr78St90Uv12Wx34Yz56Ab78Cd90"
+                ),
+            ),
+            (
+                "shopify-token",
+                format!("shpat_{}", "a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+            ),
+            (
+                "digitalocean-token",
+                format!(
+                    "dop_v1_{}{}",
+                    "a1b2c3d4e5f60718293a4b5c6d7e8f90", "09f8e7d6c5b4a39281706f5e4d3c2b1a"
+                ),
+            ),
+            (
+                "databricks-token",
+                format!("dapi{}", "a1b2c3d4e5f60718293a4b5c6d7e8f90"),
+            ),
+            (
+                "huggingface-token",
+                format!("hf_{}", "AbCdEfGhIjKlMnOpQrStUvWxYzAbCdEfGh"),
+            ),
+            (
+                "linear-api-key",
+                format!("lin_api_{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90"),
+            ),
+            (
+                "supabase-secret-key",
+                format!("sb_secret_{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34"),
+            ),
+            (
+                "postman-api-key",
+                format!(
+                    "PMAK-{}-{}",
+                    "a1b2c3d4e5f60718293a4b5c", "09f8e7d6c5b4a39281706f5e4d3c2b1a09"
+                ),
+            ),
+            (
+                "hashicorp-vault-token",
+                format!("hvs.{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34"),
+            ),
+            (
+                "discord-webhook-url",
+                format!(
+                    "https://discord.com/api/webhooks/123456789012345678/{}{}",
+                    "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56", "Qr78St90Uv12Wx34Yz56Ab78Cd90Ef12"
+                ),
+            ),
+            (
+                "age-secret-key",
+                format!(
+                    "AGE-SECRET-KEY-1{}{}",
+                    "QPZRY9X8GF2TVDW0S3JN54KHCE6MUA7L", "QPZRY9X8GF2TVDW0S3JN54KHCE"
+                ),
+            ),
+            (
+                "crates-io-token",
+                format!("cio{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56"),
+            ),
+            (
+                "database-url-password",
+                "postgres://app:q8Zr4Lp2Vx9Nm3Kt@db.internal:5432/app".to_string(),
+            ),
+        ];
+
+        for (expected_rule, sample) in cases {
+            let found = hits(&d, &format!("val = \"{sample}\"\n"));
+            assert!(
+                found.iter().any(|(r, _, _)| r == expected_rule),
+                "expected {expected_rule} on {sample}, got {found:?}"
+            );
+        }
+
+        // Negative decoys for database URLs (no password or placeholder password)
+        assert!(hits(&d, "DATABASE_URL=postgres://localhost/app\n").is_empty());
+        assert!(hits(
+            &d,
+            "DATABASE_URL=postgres://user:changeme123@db.internal/app\n"
+        )
+        .is_empty());
+    }
 }
