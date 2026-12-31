@@ -158,3 +158,56 @@ fn out_of_scope_makes_zero_network_requests() {
         "out-of-scope verification must make zero network calls"
     );
 }
+
+#[test]
+fn paired_aws_keys_verify_via_sts_sigv4() {
+    let fx = Fixture::new();
+    let secret = format!("{}{}", "9aB3cD5eF7gH9iJ1kL3m", "N5oP7qR9sT1uV3wX5yZ7");
+    let content = format!(
+        "AWS_ACCESS_KEY_ID={}\nAWS_SECRET_ACCESS_KEY={secret}\n",
+        aws_key()
+    );
+    fx.commit("HEAD", &[], &[(".env", content.as_bytes())], T0, "Alice");
+    let mut result = fx.scan(T0 + DAY);
+    assert_eq!(result.findings.len(), 2);
+
+    let xml = "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>123456789012</Account><Arn>arn:aws:iam::123456789012:user/deploy</Arn></GetCallerIdentityResult></GetCallerIdentityResponse>";
+    let (base, seen) = spawn_verifier_mock(vec![("GetCallerIdentity", 200, xml)]);
+
+    let scope_dir = tempfile::tempdir().unwrap();
+    let scope_path = scope_dir.path().join("scope.toml");
+    let repo_id = result.repository.display().to_string();
+    std::fs::write(
+        &scope_path,
+        format!(
+            "allowed_repos = [{}]\n",
+            serde_json::to_string(&repo_id).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let endpoints = VerifyEndpoints {
+        aws_sts_api: base,
+        ..VerifyEndpoints::default()
+    };
+    let authorized = verify_findings(
+        &mut result.findings,
+        &result.rules,
+        &[repo_id],
+        &scope_path,
+        &endpoints,
+    )
+    .unwrap();
+    assert!(authorized);
+    for f in &result.findings {
+        let v = f.verification.as_ref().unwrap();
+        assert_eq!(v.status, VerificationStatus::Active);
+        assert!(v.detail.contains("123456789012"), "detail: {}", v.detail);
+        assert!(
+            v.detail.contains("arn:aws:iam::123456789012:user/deploy"),
+            "detail: {}",
+            v.detail
+        );
+    }
+    assert_eq!(seen.lock().unwrap().len(), 1);
+}

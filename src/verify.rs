@@ -92,6 +92,7 @@ pub struct VerifyEndpoints {
     pub sentry_api: String,
     pub doppler_api: String,
     pub cloudflare_api: String,
+    pub aws_sts_api: String,
 }
 
 impl Default for VerifyEndpoints {
@@ -112,6 +113,7 @@ impl Default for VerifyEndpoints {
             sentry_api: "https://sentry.io".to_string(),
             doppler_api: "https://api.doppler.com".to_string(),
             cloudflare_api: "https://api.cloudflare.com".to_string(),
+            aws_sts_api: "https://sts.amazonaws.com".to_string(),
         }
     }
 }
@@ -153,7 +155,209 @@ pub fn verify_findings(
         };
         f.verification = Some(verify_one(&agent, rule_id, secret, endpoints));
     }
+    verify_paired_aws(&agent, findings, rules, &endpoints.aws_sts_api);
     Ok(true)
+}
+
+fn verify_paired_aws(
+    agent: &ureq::Agent,
+    findings: &mut [Finding],
+    rules: &RuleSet,
+    sts_base: &str,
+) {
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    for (i, akid) in findings.iter().enumerate() {
+        if rules.rules[akid.rule].id != "aws-access-key-id" {
+            continue;
+        }
+        let akid_paths: Vec<&str> = akid
+            .locations
+            .iter()
+            .filter_map(|l| l.path.as_deref())
+            .collect();
+        for (j, sec) in findings.iter().enumerate() {
+            if rules.rules[sec.rule].id != "aws-secret-access-key" {
+                continue;
+            }
+            let shares_path = sec
+                .locations
+                .iter()
+                .filter_map(|l| l.path.as_deref())
+                .any(|p| akid_paths.contains(&p));
+            if shares_path {
+                pairs.push((i, j));
+                break;
+            }
+        }
+    }
+
+    for (i, j) in pairs {
+        let (Ok(access_key), Ok(secret_key)) = (
+            std::str::from_utf8(&findings[i].secret),
+            std::str::from_utf8(&findings[j].secret),
+        ) else {
+            continue;
+        };
+        let v = verify_aws_sts(agent, access_key, secret_key, sts_base);
+        findings[i].verification = Some(v.clone());
+        findings[j].verification = Some(v);
+    }
+}
+
+fn verify_aws_sts(
+    agent: &ureq::Agent,
+    access_key: &str,
+    secret_key: &str,
+    base: &str,
+) -> Verification {
+    let base = base.trim_end_matches('/');
+    let host = base
+        .strip_prefix("https://")
+        .or_else(|| base.strip_prefix("http://"))
+        .unwrap_or(base)
+        .split('/')
+        .next()
+        .unwrap_or("sts.amazonaws.com");
+    let query = "Action=GetCallerIdentity&Version=2011-06-15";
+    let url = format!("{base}/?{query}");
+
+    let now = crate::scan::now_unix();
+    let rfc = crate::report::rfc3339(now);
+    let date_stamp = format!("{}{}{}", &rfc[0..4], &rfc[5..7], &rfc[8..10]);
+    let amz_date = format!(
+        "{date_stamp}T{}{}{}Z",
+        &rfc[11..13],
+        &rfc[14..16],
+        &rfc[17..19]
+    );
+    let region = "us-east-1";
+    let service = "sts";
+
+    let auth = sign_aws_v4(
+        "GET",
+        "/",
+        query,
+        host,
+        &amz_date,
+        &date_stamp,
+        region,
+        service,
+        access_key,
+        secret_key,
+    );
+
+    let resp = agent
+        .get(&url)
+        .header("Host", host)
+        .header("X-Amz-Date", &amz_date)
+        .header("Authorization", &auth)
+        .call();
+
+    match resp {
+        Ok(mut r) => match r.status().as_u16() {
+            200 => {
+                let body = r.body_mut().read_to_string().unwrap_or_default();
+                let account = extract_xml_tag(&body, "Account");
+                let arn = extract_xml_tag(&body, "Arn");
+                let detail = match (account, arn) {
+                    (Some(acc), Some(arn)) => {
+                        format!("AWS STS accepted key pair (account: {acc}, arn: {arn})")
+                    }
+                    (Some(acc), None) => format!("AWS STS accepted key pair (account: {acc})"),
+                    _ => "AWS STS accepted key pair (HTTP 200)".to_string(),
+                };
+                Verification {
+                    status: VerificationStatus::Active,
+                    detail,
+                }
+            }
+            401 | 403 => Verification {
+                status: VerificationStatus::Revoked,
+                detail: format!("AWS STS rejected key pair (HTTP {})", r.status().as_u16()),
+            },
+            code => Verification {
+                status: VerificationStatus::Unknown,
+                detail: format!("AWS STS returned HTTP {code}"),
+            },
+        },
+        Err(_) => Verification {
+            status: VerificationStatus::Unknown,
+            detail: "AWS STS verification request failed".to_string(),
+        },
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn sign_aws_v4(
+    method: &str,
+    canonical_uri: &str,
+    canonical_query: &str,
+    host: &str,
+    amz_date: &str,
+    date_stamp: &str,
+    region: &str,
+    service: &str,
+    access_key: &str,
+    secret_key: &str,
+) -> String {
+    use sha2::{Digest, Sha256};
+
+    let payload_hash = hex::encode(Sha256::digest(b""));
+    let canonical_headers = format!("host:{host}\nx-amz-date:{amz_date}\n");
+    let signed_headers = "host;x-amz-date";
+    let canonical_request = format!(
+        "{method}\n{canonical_uri}\n{canonical_query}\n{canonical_headers}\n{signed_headers}\n{payload_hash}"
+    );
+    let credential_scope = format!("{date_stamp}/{region}/{service}/aws4_request");
+    let req_hash = hex::encode(Sha256::digest(canonical_request.as_bytes()));
+    let string_to_sign = format!("AWS4-HMAC-SHA256\n{amz_date}\n{credential_scope}\n{req_hash}");
+
+    let k_date = hmac_sha256(
+        format!("AWS4{secret_key}").as_bytes(),
+        date_stamp.as_bytes(),
+    );
+    let k_region = hmac_sha256(&k_date, region.as_bytes());
+    let k_service = hmac_sha256(&k_region, service.as_bytes());
+    let k_signing = hmac_sha256(&k_service, b"aws4_request");
+    let signature = hex::encode(hmac_sha256(&k_signing, string_to_sign.as_bytes()));
+
+    format!(
+        "AWS4-HMAC-SHA256 Credential={access_key}/{credential_scope}, SignedHeaders={signed_headers}, Signature={signature}"
+    )
+}
+
+fn hmac_sha256(key: &[u8], data: &[u8]) -> [u8; 32] {
+    use sha2::{Digest, Sha256};
+    let mut k = [0u8; 64];
+    if key.len() > 64 {
+        let digest = Sha256::digest(key);
+        k[..32].copy_from_slice(&digest);
+    } else {
+        k[..key.len()].copy_from_slice(key);
+    }
+    let mut ipad = [0x36u8; 64];
+    let mut opad = [0x5cu8; 64];
+    for i in 0..64 {
+        ipad[i] ^= k[i];
+        opad[i] ^= k[i];
+    }
+    let mut inner = Sha256::new();
+    inner.update(ipad);
+    inner.update(data);
+    let inner_hash = inner.finalize();
+
+    let mut outer = Sha256::new();
+    outer.update(opad);
+    outer.update(inner_hash);
+    outer.finalize().into()
+}
+
+fn extract_xml_tag<'a>(xml: &'a str, tag: &str) -> Option<&'a str> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = xml.find(&open)? + open.len();
+    let end = xml[start..].find(&close)? + start;
+    Some(xml[start..end].trim())
 }
 
 fn verify_one(

@@ -95,10 +95,11 @@ swordfish scan --format html . > report.html
 ```
 
 Writes a single self-contained HTML5 file (inline CSS/JS, zero CDN or network
-calls) with interactive filters, a shared UTC timeline axis, and bars coloured
-offline from `.git/config` by exposure scope: **public remote**, **pushed**,
-or **local only**. Secrets remain redacted unless `--show-secrets` is passed
-(which adds a prominent warning banner).
+calls) with interactive filters, **Export JSON/CSV**, one-click **Copy** for
+purge commands, clickable revocation links, a shared UTC timeline axis, and bars
+coloured offline from `.git/config` by exposure scope: **public remote**,
+**pushed**, or **local only**. Secrets remain redacted unless `--show-secrets`
+is passed (which adds a prominent warning banner).
 
 ### Live verification (opt-in, fail-closed)
 
@@ -116,10 +117,12 @@ allowed_repos = [
 
 Live verification is strictly **fail-closed**: a missing, unreadable, or
 unparsable scope file, or a repository not listed in `allowed_repos`, performs
-zero network calls. Supports read-only checks (including GitHub `X-OAuth-Scopes`
-& user inspection and GitLab user inspection) across **16 providers**: GitHub,
-Stripe, Slack, OpenAI, Anthropic, GitLab, Hugging Face, SendGrid, Linear, npm,
-DigitalOcean, Groq, Sentry, Doppler, and Cloudflare.
+zero network calls. Supports read-only checks (including **paired AWS STS
+`GetCallerIdentity`** with pure-Rust SigV4 returning Account ID + IAM ARN,
+GitHub `X-OAuth-Scopes` & user, and GitLab user inspection) across **17
+providers**: AWS, GitHub, Stripe, Slack, OpenAI, Anthropic, GitLab, Hugging
+Face, SendGrid, Linear, npm, DigitalOcean, Groq, Sentry, Doppler, and
+Cloudflare.
 
 ### Actionable remediation & blast radius
 
@@ -204,8 +207,9 @@ The full schema and the exact timeline definitions are in
 
 ## Built-in rules
 
-**61 built-in rules** plus **Kubernetes `kind: Secret` base64 decoding** and
-**same-file AWS proximity pairing**, covering AWS, GCP, Azure, GitHub, GitLab,
+**61 built-in rules** plus **Kubernetes `kind: Secret` base64 decoding**,
+**zip-bomb-safe `.gz`/`.tar.gz`/`.zip` archive scanning**, and **same-file AWS
+proximity pairing**, covering AWS, GCP, Azure, GitHub, GitLab,
 Slack, Discord, Telegram, Stripe, Square, Google, OpenAI, Anthropic, Groq,
 Perplexity, Replicate, xAI, Hugging Face, SendGrid, Mailgun, Mailchimp, Twilio,
 npm, PyPI, crates.io, RubyGems, NuGet, Docker Hub, Shopify, DigitalOcean,

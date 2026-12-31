@@ -1,3 +1,4 @@
+use std::io::Read;
 use std::ops::Range;
 
 use aho_corasick::AhoCorasick;
@@ -6,6 +7,8 @@ use crate::entropy::shannon;
 use crate::rules::RuleSet;
 
 pub const BINARY_SNIFF_LEN: usize = 8000;
+const MAX_ARCHIVE_INFLATE: usize = 2 * 1024 * 1024;
+const MAX_ARCHIVE_ENTRIES: usize = 256;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawHit {
@@ -66,6 +69,15 @@ impl Detector {
     }
 
     pub fn scan(&self, data: &[u8]) -> BlobScan {
+        if is_gzip(data) || is_zip(data) {
+            let mut hits = Vec::new();
+            self.scan_archive(data, &mut hits);
+            return if hits.is_empty() {
+                BlobScan::Binary
+            } else {
+                BlobScan::Hits(hits)
+            };
+        }
         if is_binary(data) {
             return BlobScan::Binary;
         }
@@ -73,6 +85,127 @@ impl Detector {
         self.scan_aws_proximity(data, &mut hits);
         self.scan_k8s_base64(data, &mut hits);
         BlobScan::Hits(hits)
+    }
+
+    fn scan_archive(&self, data: &[u8], hits: &mut Vec<RawHit>) {
+        if is_gzip(data) {
+            let mut decoder = flate2::read::GzDecoder::new(data).take(MAX_ARCHIVE_INFLATE as u64);
+            let mut buf = Vec::new();
+            if decoder.read_to_end(&mut buf).is_err() || buf.is_empty() {
+                return;
+            }
+            if is_tar(&buf) {
+                self.scan_tar(&buf, hits);
+            } else if !is_binary(&buf) {
+                self.scan_text_into(&buf, hits);
+            }
+        } else if is_zip(data) {
+            self.scan_zip(data, hits);
+        }
+    }
+
+    fn scan_text_into(&self, data: &[u8], out: &mut Vec<RawHit>) {
+        let mut sub = self.scan_raw(data);
+        self.scan_aws_proximity(data, &mut sub);
+        self.scan_k8s_base64(data, &mut sub);
+        for h in sub {
+            if !out.iter().any(|existing| existing.secret == h.secret) {
+                out.push(h);
+            }
+        }
+    }
+
+    fn scan_tar(&self, data: &[u8], hits: &mut Vec<RawHit>) {
+        let mut pos = 0usize;
+        let mut entries = 0usize;
+        while pos + 512 <= data.len() && entries < MAX_ARCHIVE_ENTRIES {
+            let header = &data[pos..pos + 512];
+            if header.iter().all(|&b| b == 0) {
+                break;
+            }
+            let size_field = &header[124..136];
+            let size_str = std::str::from_utf8(size_field)
+                .unwrap_or("")
+                .trim_matches(|c: char| c == '\0' || c.is_ascii_whitespace());
+            let Ok(size) = usize::from_str_radix(size_str, 8) else {
+                break;
+            };
+            let typeflag = header[156];
+            pos += 512;
+            if pos + size > data.len() {
+                break;
+            }
+            if (typeflag == 0 || typeflag == b'0') && size > 0 {
+                let payload = &data[pos..pos + size];
+                if !is_binary(payload) {
+                    self.scan_text_into(payload, hits);
+                }
+            }
+            let padded = (size + 511) & !511;
+            pos = pos.saturating_add(padded);
+            entries += 1;
+        }
+    }
+
+    fn scan_zip(&self, data: &[u8], hits: &mut Vec<RawHit>) {
+        let mut pos = 0usize;
+        let mut entries = 0usize;
+        let mut total_inflated = 0usize;
+        while pos + 30 <= data.len()
+            && entries < MAX_ARCHIVE_ENTRIES
+            && total_inflated < MAX_ARCHIVE_INFLATE
+        {
+            if &data[pos..pos + 4] != b"PK\x03\x04" {
+                break;
+            }
+            let flags = u16::from_le_bytes([data[pos + 6], data[pos + 7]]);
+            let method = u16::from_le_bytes([data[pos + 8], data[pos + 9]]);
+            let comp_size = u32::from_le_bytes([
+                data[pos + 18],
+                data[pos + 19],
+                data[pos + 20],
+                data[pos + 21],
+            ]) as usize;
+            let name_len = u16::from_le_bytes([data[pos + 26], data[pos + 27]]) as usize;
+            let extra_len = u16::from_le_bytes([data[pos + 28], data[pos + 29]]) as usize;
+            let data_start = pos + 30 + name_len + extra_len;
+            if data_start > data.len() {
+                break;
+            }
+            // Bit 3 indicates data descriptor (comp_size may be 0 in local header); stop safely.
+            if (flags & 0x08) != 0 && comp_size == 0 {
+                break;
+            }
+            let data_end = data_start.saturating_add(comp_size);
+            if data_end > data.len() {
+                break;
+            }
+            let raw = &data[data_start..data_end];
+            let budget = MAX_ARCHIVE_INFLATE.saturating_sub(total_inflated);
+            match method {
+                0 => {
+                    let take = raw.len().min(budget);
+                    total_inflated += take;
+                    let slice = &raw[..take];
+                    if !slice.is_empty() && !is_binary(slice) {
+                        self.scan_text_into(slice, hits);
+                    }
+                }
+                8 => {
+                    let mut dec = flate2::read::DeflateDecoder::new(raw).take(budget as u64);
+                    let mut buf = Vec::new();
+                    if dec.read_to_end(&mut buf).is_ok() && !buf.is_empty() {
+                        total_inflated += buf.len();
+                        if !is_binary(&buf) {
+                            self.scan_text_into(&buf, hits);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pos = data_end;
+            entries += 1;
+        }
     }
 
     fn scan_raw(&self, data: &[u8]) -> Vec<RawHit> {
@@ -324,6 +457,18 @@ fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
 
 pub fn is_binary(data: &[u8]) -> bool {
     data[..data.len().min(BINARY_SNIFF_LEN)].contains(&0)
+}
+
+fn is_gzip(data: &[u8]) -> bool {
+    data.len() >= 2 && data[0] == 0x1f && data[1] == 0x8b
+}
+
+fn is_zip(data: &[u8]) -> bool {
+    data.len() >= 4 && &data[0..4] == b"PK\x03\x04"
+}
+
+fn is_tar(data: &[u8]) -> bool {
+    data.len() >= 265 && &data[257..262] == b"ustar"
 }
 
 fn line_number(data: &[u8], offset: usize) -> u32 {
@@ -649,5 +794,59 @@ mod tests {
                 .any(|(r, _, ln)| r == "aws-secret-access-key" && *ln == 3),
             "expected paired aws-secret-access-key on line 3, got {found:?}"
         );
+    }
+
+    #[test]
+    fn scans_gzip_targz_and_zip_archives_safely() {
+        use std::io::Write;
+        let d = Detector::new(RuleSet::builtin());
+        let payload = format!("AWS_ACCESS_KEY_ID={}\n", aws_key());
+
+        // 1. Plain .gz file
+        let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        gz.write_all(payload.as_bytes()).unwrap();
+        let gz_bytes = gz.finish().unwrap();
+        let BlobScan::Hits(gz_hits) = d.scan(&gz_bytes) else {
+            panic!("expected hits in .gz");
+        };
+        assert_eq!(d.rules().rules[gz_hits[0].rule].id, "aws-access-key-id");
+
+        // 2. .tar.gz archive
+        let mut tar = vec![0u8; 512];
+        tar[..4].copy_from_slice(b".env");
+        let size_octal = format!("{:011o}\0", payload.len());
+        tar[124..136].copy_from_slice(size_octal.as_bytes());
+        tar[156] = b'0';
+        tar[257..262].copy_from_slice(b"ustar");
+        tar.extend_from_slice(payload.as_bytes());
+        let pad = (512 - (payload.len() % 512)) % 512;
+        tar.extend(std::iter::repeat_n(0u8, pad + 1024));
+        let mut tgz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+        tgz.write_all(&tar).unwrap();
+        let tgz_bytes = tgz.finish().unwrap();
+        let BlobScan::Hits(tgz_hits) = d.scan(&tgz_bytes) else {
+            panic!("expected hits in .tar.gz");
+        };
+        assert_eq!(d.rules().rules[tgz_hits[0].rule].id, "aws-access-key-id");
+
+        // 3. .zip archive (Store method 0)
+        let name = b"creds.env";
+        let mut zip = Vec::new();
+        zip.extend_from_slice(b"PK\x03\x04");
+        zip.extend_from_slice(&20u16.to_le_bytes()); // version
+        zip.extend_from_slice(&0u16.to_le_bytes()); // flags
+        zip.extend_from_slice(&0u16.to_le_bytes()); // method = Store
+        zip.extend_from_slice(&0u32.to_le_bytes()); // mod time/date
+        zip.extend_from_slice(&0u32.to_le_bytes()); // crc
+        zip.extend_from_slice(&(payload.len() as u32).to_le_bytes()); // comp size
+        zip.extend_from_slice(&(payload.len() as u32).to_le_bytes()); // uncomp size
+        zip.extend_from_slice(&(name.len() as u16).to_le_bytes()); // name len
+        zip.extend_from_slice(&0u16.to_le_bytes()); // extra len
+        zip.extend_from_slice(name);
+        zip.extend_from_slice(payload.as_bytes());
+        let BlobScan::Hits(zip_hits) = d.scan(&zip) else {
+            panic!("expected hits in .zip");
+        };
+        assert_eq!(d.rules().rules[zip_hits[0].rule].id, "aws-access-key-id");
     }
 }

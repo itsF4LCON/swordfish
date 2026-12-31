@@ -400,7 +400,21 @@ h1 .repo {{
   gap: 4px 12px;
 }}
 .detail .k {{ color: var(--muted); }}
-.detail .v {{ word-break: break-all; }}
+.detail .v {{ word-break: break-all; display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }}
+.action-btn {{
+  background: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  padding: 2px 8px;
+  font-size: 11px;
+  font-family: var(--sans);
+  cursor: pointer;
+  text-decoration: none;
+  display: inline-block;
+}}
+.action-btn:hover {{ border-color: var(--local); color: #79c0ff; }}
+.export-group {{ display: flex; gap: 6px; }}
 .empty {{
   padding: 40px 24px;
   text-align: center;
@@ -432,6 +446,10 @@ footer {{
     <input class="search" id="search" type="search" placeholder="Filter by rule, path, author, ref, or fingerprint..." aria-label="Filter findings">
     <div class="pill-group" id="exposure-pills"></div>
     <div class="pill-group" id="status-pills"></div>
+    <div class="export-group">
+      <button type="button" class="pill" id="export-json">Export JSON</button>
+      <button type="button" class="pill" id="export-csv">Export CSV</button>
+    </div>
   </div>
   <div class="legend">
     <span><i class="dot public"></i>Public remote (known public host in git config)</span>
@@ -582,23 +600,97 @@ footer {{
     if (f.verification) add('verified', f.verification.status + ' — ' + f.verification.detail);
     if (f.remediation) {{
       add('blast radius', f.remediation.blast_radius);
-      if (f.remediation.revoke_url) add('revoke at', f.remediation.revoke_url);
-      if (f.remediation.purge_command) add('purge cmd', f.remediation.purge_command);
+      if (f.remediation.revoke_url && f.remediation.revoke_url.startsWith('https:' + '//')) {{
+        const dk = document.createElement('div'); dk.className = 'k'; dk.textContent = 'revoke at';
+        const dv = document.createElement('div'); dv.className = 'v';
+        const a = document.createElement('a');
+        a.className = 'action-btn';
+        a.href = f.remediation.revoke_url;
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        a.textContent = 'Open revocation page ->';
+        const urlSpan = document.createElement('span');
+        urlSpan.textContent = f.remediation.revoke_url;
+        dv.append(a, urlSpan);
+        det.append(dk, dv);
+      }}
+      if (f.remediation.purge_command) {{
+        const dk = document.createElement('div'); dk.className = 'k'; dk.textContent = 'purge cmd';
+        const dv = document.createElement('div'); dv.className = 'v';
+        const code = document.createElement('span');
+        code.textContent = f.remediation.purge_command;
+        const copyBtn = document.createElement('button');
+        copyBtn.type = 'button';
+        copyBtn.className = 'action-btn';
+        copyBtn.textContent = 'Copy';
+        copyBtn.addEventListener('click', (ev) => {{
+          ev.stopPropagation();
+          if (navigator.clipboard) {{
+            navigator.clipboard.writeText(f.remediation.purge_command).then(() => {{
+              copyBtn.textContent = 'Copied!';
+              setTimeout(() => copyBtn.textContent = 'Copy', 1500);
+            }});
+          }}
+        }});
+        dv.append(code, copyBtn);
+        det.append(dk, dv);
+      }}
     }}
     return det;
   }}
 
+  let lastFiltered = [];
   const rowsEl = document.getElementById('rows');
   const countLabel = document.getElementById('count-label');
 
+  function downloadFile(filename, content, mime) {{
+    const blob = new Blob([content], {{ type: mime }});
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  }}
+
+  document.getElementById('export-json').addEventListener('click', () => {{
+    downloadFile('swordfish-filtered.json', JSON.stringify(lastFiltered, null, 2), 'application/json');
+  }});
+
+  document.getElementById('export-csv').addEventListener('click', () => {{
+    const esc = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const header = ['fingerprint','rule_id','status','exposure','reachable_via','introduced_commit','introduced_date','path','removed_commit','exposure_days','revoke_url'];
+    const lines = [header.join(',')];
+    for (const f of lastFiltered) {{
+      lines.push([
+        f.fingerprint,
+        f.rule_id,
+        f.status,
+        f.exposure,
+        f.reachable_via,
+        f.introduced ? f.introduced.commit : '',
+        f.introduced ? f.introduced.date : '',
+        f.introduced ? f.introduced.path : '',
+        f.removed ? f.removed.commit : '',
+        f.exposure_days != null ? f.exposure_days : '',
+        f.remediation && f.remediation.revoke_url ? f.remediation.revoke_url : ''
+      ].map(esc).join(','));
+    }}
+    downloadFile('swordfish-filtered.csv', lines.join('\n') + '\n', 'text/csv');
+  }});
+
   function render() {{
     const frag = document.createDocumentFragment();
+    lastFiltered = [];
     let shown = 0;
     for (let i = 0; i < data.findings.length; i++) {{
       const f = data.findings[i];
       if (expFilter !== 'all' && f.exposure !== expFilter) continue;
       if (statusFilter !== 'all' && f.status !== statusFilter) continue;
       if (query && !searchHaystacks[i].includes(query)) continue;
+      lastFiltered.push(f);
       shown++;
 
       const wrap = document.createElement('div');
