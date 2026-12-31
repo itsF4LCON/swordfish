@@ -587,7 +587,7 @@ fn dir_mode_skips_symlinks_and_symlink_loops() {
 
     let res = swordfish_git::scan_directory(swordfish_git::ScanOptions {
         path: scan_dir,
-        rules: swordfish_git::RuleSet::builtin(),
+        rules: RuleSet::builtin(),
         max_blob_size: 1024 * 1024,
         now: T0,
         refs_only: false,
