@@ -85,6 +85,9 @@ struct SarifRegion {
 
 #[derive(Serialize)]
 struct SarifProperties<'a> {
+    severity: &'a str,
+    #[serde(rename = "security-severity")]
+    security_severity: &'static str,
     status: &'a str,
     reachable_via: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -199,6 +202,13 @@ fn to_sarif_result(f: &FindingJson) -> SarifResult<'_> {
     let mut partial_fingerprints = BTreeMap::new();
     partial_fingerprints.insert("primaryLocationLineHash", f.fingerprint.as_str());
 
+    let security_severity = match f.severity {
+        "critical" => "9.5",
+        "high" => "7.8",
+        "medium" => "5.3",
+        _ => "2.5",
+    };
+
     SarifResult {
         rule_id: &f.rule_id,
         level,
@@ -211,6 +221,8 @@ fn to_sarif_result(f: &FindingJson) -> SarifResult<'_> {
         }],
         partial_fingerprints,
         properties: SarifProperties {
+            severity: f.severity,
+            security_severity,
             status: f.status,
             reachable_via: f.reachable_via,
             exposure_days: f.exposure_days,
@@ -258,6 +270,7 @@ mod tests {
                 description: "AWS access key ID".to_string(),
                 secret: "AKIA****".to_string(),
                 redacted: true,
+                severity: "high",
                 status: "removed_but_in_history",
                 reachable_via: "refs",
                 introduced: Some(IntroducedJson {

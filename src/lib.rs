@@ -14,4 +14,6 @@ pub mod scan;
 pub mod timeline;
 pub mod verify;
 
-pub use scan::{scan, scan_staged, ScanOptions, ScanResult, Stats, DEFAULT_MAX_BLOB_SIZE};
+pub use scan::{
+    scan, scan_directory, scan_staged, ScanOptions, ScanResult, Stats, DEFAULT_MAX_BLOB_SIZE,
+};

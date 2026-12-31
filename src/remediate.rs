@@ -1,6 +1,107 @@
+use std::collections::HashSet;
+
 use serde::Serialize;
 
 use crate::timeline::{Location, ReachableVia, Status};
+use crate::verify::{Verification, VerificationStatus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Severity {
+    Critical,
+    High,
+    Medium,
+    Low,
+}
+
+impl Severity {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Severity::Critical => "critical",
+            Severity::High => "high",
+            Severity::Medium => "medium",
+            Severity::Low => "low",
+        }
+    }
+
+    pub fn sarif_score(self) -> &'static str {
+        match self {
+            Severity::Critical => "9.5",
+            Severity::High => "7.8",
+            Severity::Medium => "5.3",
+            Severity::Low => "2.5",
+        }
+    }
+}
+
+pub fn compute_severity(
+    rule_id: &str,
+    status: Status,
+    reachable_via: ReachableVia,
+    refs: &[String],
+    public_remotes: &HashSet<String>,
+    verification: Option<&Verification>,
+) -> Severity {
+    if let Some(v) = verification {
+        match v.status {
+            VerificationStatus::Active => return Severity::Critical,
+            VerificationStatus::Revoked => return Severity::Low,
+            _ => {}
+        }
+    }
+
+    let is_public = refs.iter().any(|r| {
+        r.strip_prefix("refs/remotes/")
+            .and_then(|rest| rest.split('/').next())
+            .is_some_and(|rem| public_remotes.contains(rem))
+    });
+    let is_pushed = refs.iter().any(|r| r.starts_with("refs/remotes/"));
+    let is_tagged = refs.iter().any(|r| r.starts_with("refs/tags/"));
+    let high_impact_rule = matches!(
+        rule_id,
+        "aws-access-key-id"
+            | "aws-secret-access-key"
+            | "gcp-service-account-key"
+            | "azure-storage-key"
+            | "github-token"
+            | "github-fine-grained-pat"
+            | "gitlab-pat"
+            | "stripe-secret-key"
+            | "openai-api-key"
+            | "anthropic-api-key"
+            | "private-key"
+            | "database-url-password"
+            | "hashicorp-vault-token"
+            | "onepassword-service-token"
+            | "cloudflare-api-token"
+    );
+
+    match status {
+        Status::LiveInHead | Status::LiveOnOtherRef | Status::Staged | Status::Filesystem => {
+            if is_public || high_impact_rule {
+                Severity::Critical
+            } else {
+                Severity::High
+            }
+        }
+        Status::RemovedButInHistory => {
+            if is_public && high_impact_rule {
+                Severity::Critical
+            } else if is_public || is_pushed || is_tagged {
+                Severity::High
+            } else {
+                Severity::Medium
+            }
+        }
+        Status::UnreachableOnly => {
+            if reachable_via == ReachableVia::Reflog {
+                Severity::Medium
+            } else {
+                Severity::Low
+            }
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize)]
 pub struct RemediationJson {
@@ -96,6 +197,10 @@ fn summarize_blast_radius(
         return "Staged in git index (not yet committed) — unstage immediately before committing."
             .to_string();
     }
+    if status == Status::Filesystem {
+        return "Present on local filesystem — remove or move to a secret manager before committing."
+            .to_string();
+    }
     let tags = refs.iter().filter(|r| r.starts_with("refs/tags/")).count();
     let prs = refs
         .iter()
@@ -150,6 +255,9 @@ fn summarize_blast_radius(
 }
 
 fn build_purge_command(status: Status, locations: &[Location]) -> Option<String> {
+    if status == Status::Filesystem {
+        return None;
+    }
     let mut paths: Vec<&str> = locations.iter().filter_map(|l| l.path.as_deref()).collect();
     paths.sort_unstable();
     paths.dedup();

@@ -36,6 +36,7 @@ pub enum Status {
     RemovedButInHistory,
     UnreachableOnly,
     Staged,
+    Filesystem,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,6 +45,7 @@ pub enum ReachableVia {
     Reflog,
     Dangling,
     Staged,
+    Filesystem,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -461,7 +463,7 @@ fn path_string(interned: &Interned, path: u32) -> String {
     String::from_utf8_lossy(&interned.paths[path as usize]).into_owned()
 }
 
-fn descendants(graph: &Graph, start: &[u32]) -> Vec<bool> {
+pub(crate) fn descendants(graph: &Graph, start: &[u32]) -> Vec<bool> {
     let mut seen = vec![false; graph.commits.len()];
     let mut queue: VecDeque<u32> = VecDeque::new();
     for &s in start {

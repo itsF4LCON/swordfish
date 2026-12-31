@@ -163,6 +163,7 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
 
     let rules = detector.rules().clone();
     let mut findings = timeline::build(&graph, &interned, &blob_hits, &secrets, &rules, opts.now);
+    append_commit_message_findings(&graph, &detector, &rules, opts.now, &mut findings);
     findings.sort_by(|a, b| {
         let key = |f: &Finding| {
             (
@@ -344,6 +345,314 @@ pub fn scan_staged(opts: ScanOptions) -> Result<ScanResult> {
         rules,
         warnings,
     })
+}
+
+/// Scan a plain directory tree (non-git or working tree) in parallel.
+pub fn scan_directory(opts: ScanOptions) -> Result<ScanResult> {
+    let started = Instant::now();
+    let root = opts
+        .path
+        .canonicalize()
+        .unwrap_or_else(|_| opts.path.clone());
+    if !root.exists() {
+        anyhow::bail!("path does not exist: {}", opts.path.display());
+    }
+
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
+    if root.is_file() {
+        let name = root
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| root.display().to_string());
+        files.push((name, root.clone()));
+    } else {
+        collect_dir_files(&root, &root, &mut files);
+    }
+
+    let detector = Detector::new(opts.rules);
+    let max = opts.max_blob_size;
+    let rules_ref = detector.rules();
+
+    enum FileOutcome {
+        Allowlisted,
+        TooLarge,
+        Binary,
+        Unreadable,
+        Hits(String, ObjectId, Vec<crate::detect::RawHit>),
+    }
+
+    let outcomes: Vec<FileOutcome> = files
+        .par_iter()
+        .map(|(rel, abs)| {
+            if rules_ref.path_globally_allowlisted(rel.as_bytes()) {
+                return FileOutcome::Allowlisted;
+            }
+            let Ok(meta) = std::fs::metadata(abs) else {
+                return FileOutcome::Unreadable;
+            };
+            if meta.len() > max {
+                return FileOutcome::TooLarge;
+            }
+            let Ok(bytes) = std::fs::read(abs) else {
+                return FileOutcome::Unreadable;
+            };
+            match detector.scan(&bytes) {
+                BlobScan::Binary => FileOutcome::Binary,
+                BlobScan::Hits(raw) => {
+                    let oid = gix::objs::compute_hash(
+                        gix::hash::Kind::Sha1,
+                        gix::objs::Kind::Blob,
+                        &bytes,
+                    )
+                    .unwrap_or_else(|_| ObjectId::empty_blob(gix::hash::Kind::Sha1));
+                    FileOutcome::Hits(rel.clone(), oid, raw)
+                }
+            }
+        })
+        .collect();
+
+    let mut stats = Stats {
+        unique_blobs: files.len(),
+        ..Stats::default()
+    };
+    let rules = detector.rules().clone();
+    let mut by_secret: HashMap<Vec<u8>, (usize, Vec<timeline::Location>)> = HashMap::new();
+    for outcome in outcomes {
+        match outcome {
+            FileOutcome::Allowlisted => stats.skipped_allowlisted += 1,
+            FileOutcome::TooLarge => stats.skipped_too_large += 1,
+            FileOutcome::Binary => stats.skipped_binary += 1,
+            FileOutcome::Unreadable => stats.skipped_missing += 1,
+            FileOutcome::Hits(rel, oid, raw) => {
+                stats.scanned_blobs += 1;
+                for h in raw {
+                    if !rules.rules[h.rule].applies_to_path(rel.as_bytes()) {
+                        continue;
+                    }
+                    let entry = by_secret
+                        .entry(h.secret)
+                        .or_insert_with(|| (h.rule, Vec::new()));
+                    entry.0 = entry.0.min(h.rule);
+                    let loc = timeline::Location {
+                        path: Some(rel.clone()),
+                        blob: oid,
+                        line: h.line,
+                    };
+                    if !entry.1.contains(&loc) {
+                        entry.1.push(loc);
+                    }
+                }
+            }
+        }
+    }
+
+    let mut findings: Vec<Finding> = by_secret
+        .into_iter()
+        .map(|(secret, (rule, mut locations))| {
+            locations.sort();
+            Finding {
+                secret,
+                rule,
+                status: timeline::Status::Filesystem,
+                reachable_via: timeline::ReachableVia::Filesystem,
+                introduced: None,
+                removed: None,
+                exposure_days: None,
+                refs: Vec::new(),
+                reflogs: Vec::new(),
+                locations,
+                verification: None,
+            }
+        })
+        .collect();
+    findings.sort_by(|a, b| {
+        crate::redact::fingerprint(&a.secret).cmp(&crate::redact::fingerprint(&b.secret))
+    });
+
+    let warnings = rules.warnings.clone();
+    stats.elapsed_ms = started.elapsed().as_millis();
+    Ok(ScanResult {
+        repository: root,
+        head: None,
+        history_start: None,
+        public_remotes: HashSet::new(),
+        remote_urls: Vec::new(),
+        stats,
+        findings,
+        rules,
+        warnings,
+    })
+}
+
+fn collect_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if matches!(
+                name.to_string_lossy().as_ref(),
+                ".git" | "node_modules" | "target" | ".venv" | "__pycache__"
+            ) {
+                continue;
+            }
+            collect_dir_files(root, &path, out);
+        } else if path.is_file() {
+            let rel = path
+                .strip_prefix(root)
+                .unwrap_or(&path)
+                .to_string_lossy()
+                .replace('\\', "/");
+            out.push((rel, path));
+        }
+    }
+}
+
+fn append_commit_message_findings(
+    graph: &Graph,
+    detector: &Detector,
+    rules: &RuleSet,
+    now: i64,
+    findings: &mut Vec<Finding>,
+) {
+    if graph.commits.is_empty() {
+        return;
+    }
+    let msg_hits: Vec<(usize, Vec<crate::detect::RawHit>)> = graph
+        .commits
+        .par_iter()
+        .enumerate()
+        .filter_map(|(ci, c)| {
+            if c.message.is_empty() {
+                return None;
+            }
+            let BlobScan::Hits(raw) = detector.scan(&c.message) else {
+                return None;
+            };
+            let filtered: Vec<_> = raw
+                .into_iter()
+                .filter(|h| {
+                    let r = &rules.rules[h.rule];
+                    r.path.is_none() && r.id != "generic-api-key"
+                })
+                .collect();
+            (!filtered.is_empty()).then_some((ci, filtered))
+        })
+        .collect();
+
+    if msg_hits.is_empty() {
+        return;
+    }
+
+    let mut existing: HashMap<Vec<u8>, usize> = findings
+        .iter()
+        .enumerate()
+        .map(|(i, f)| (f.secret.clone(), i))
+        .collect();
+
+    type CommitMsgSecret = (usize, Vec<(usize, u32)>);
+    // Group new commit-message secrets by value so duplicates across commits merge cleanly
+    let mut new_secrets: HashMap<Vec<u8>, CommitMsgSecret> = HashMap::new();
+    for (ci, hits) in msg_hits {
+        let cid = graph.commits[ci].id;
+        for h in hits {
+            if let Some(&idx) = existing.get(&h.secret) {
+                let loc = timeline::Location {
+                    path: Some("<commit-message>".to_string()),
+                    blob: cid,
+                    line: h.line,
+                };
+                if !findings[idx].locations.contains(&loc) {
+                    findings[idx].locations.push(loc);
+                    findings[idx].locations.sort();
+                }
+            } else {
+                let entry = new_secrets
+                    .entry(h.secret)
+                    .or_insert_with(|| (h.rule, Vec::new()));
+                entry.0 = entry.0.min(h.rule);
+                entry.1.push((ci, h.line));
+            }
+        }
+    }
+
+    for (secret, (rule, commits_and_lines)) in new_secrets {
+        let commit_indices: Vec<u32> = commits_and_lines.iter().map(|&(ci, _)| ci as u32).collect();
+        let &(intro_ci, intro_line) = commits_and_lines
+            .iter()
+            .min_by_key(|&&(ci, _)| (graph.commits[ci].time, graph.topo_pos[ci]))
+            .expect("non-empty commit list");
+        let intro_c = &graph.commits[intro_ci];
+        let reach = timeline::descendants(graph, &commit_indices);
+        let refs: Vec<String> = graph
+            .tips
+            .iter()
+            .filter(|t| reach[t.commit as usize])
+            .map(|t| t.name.clone())
+            .collect();
+        let mut reflogs: Vec<String> = if refs.is_empty() {
+            graph
+                .reflog_tips
+                .iter()
+                .filter(|t| reach[t.commit as usize])
+                .map(|t| t.name.clone())
+                .collect()
+        } else {
+            Vec::new()
+        };
+        reflogs.dedup();
+        let (status, reachable_via) = if !refs.is_empty() {
+            (
+                timeline::Status::RemovedButInHistory,
+                timeline::ReachableVia::Refs,
+            )
+        } else if !reflogs.is_empty() {
+            (
+                timeline::Status::UnreachableOnly,
+                timeline::ReachableVia::Reflog,
+            )
+        } else {
+            (
+                timeline::Status::UnreachableOnly,
+                timeline::ReachableVia::Dangling,
+            )
+        };
+        let exposure_days = ((now - intro_c.time).max(0) as f64 / 86_400.0 * 100.0).round() / 100.0;
+        let mut locations: Vec<timeline::Location> = commits_and_lines
+            .into_iter()
+            .map(|(ci, line)| timeline::Location {
+                path: Some("<commit-message>".to_string()),
+                blob: graph.commits[ci].id,
+                line,
+            })
+            .collect();
+        locations.sort();
+        locations.dedup();
+
+        existing.insert(secret.clone(), findings.len());
+        findings.push(Finding {
+            secret,
+            rule,
+            status,
+            reachable_via,
+            introduced: Some(timeline::Event {
+                commit: intro_c.id,
+                author_name: intro_c.author_name.clone(),
+                author_email: intro_c.author_email.clone(),
+                time: intro_c.time,
+                path: "<commit-message>".to_string(),
+                line: Some(intro_line),
+            }),
+            removed: None,
+            exposure_days: Some(exposure_days),
+            refs,
+            reflogs,
+            locations,
+            verification: None,
+        });
+    }
 }
 
 fn collect_remotes(repo: &gix::Repository) -> (HashSet<String>, Vec<String>) {

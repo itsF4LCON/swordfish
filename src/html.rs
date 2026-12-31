@@ -357,6 +357,10 @@ h1 .repo {{
 .b-public {{ background: rgba(248,81,73,0.18); color: #ff7b72; }}
 .b-pushed {{ background: rgba(210,153,34,0.18); color: #e3b341; }}
 .b-local {{ background: rgba(88,166,255,0.18); color: #79c0ff; }}
+.b-critical {{ background: rgba(248,81,73,0.28); color: #ff7b72; }}
+.b-high {{ background: rgba(210,153,34,0.24); color: #e3b341; }}
+.b-medium {{ background: rgba(88,166,255,0.20); color: #79c0ff; }}
+.b-low {{ background: rgba(139,148,158,0.16); color: var(--muted); }}
 .b-status {{ background: rgba(139,148,158,0.16); color: var(--text); }}
 .track {{
   position: relative;
@@ -708,9 +712,10 @@ footer {{
 
       const sub = document.createElement('div');
       sub.className = 'row-sub';
+      const svb = document.createElement('span'); svb.className = 'badge b-' + f.severity; svb.textContent = f.severity;
       const eb = document.createElement('span'); eb.className = 'badge b-' + f.exposure; eb.textContent = f.exposure;
       const sb = document.createElement('span'); sb.className = 'badge b-status'; sb.textContent = f.status.replace(/_/g, ' ');
-      sub.append(eb, sb);
+      sub.append(svb, eb, sb);
       if (f.exposure_days != null) {{
         const days = document.createElement('span');
         days.textContent = f.exposure_days.toFixed(1) + 'd';
@@ -838,6 +843,7 @@ mod tests {
                 description: "AWS access key ID".to_string(),
                 secret: "AKIA****".to_string(),
                 redacted: true,
+                severity: "high",
                 status: if i % 3 == 0 {
                     "live_in_head"
                 } else if i % 3 == 1 {

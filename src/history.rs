@@ -21,6 +21,7 @@ pub struct CommitNode {
     pub time: i64,
     pub author_name: String,
     pub author_email: String,
+    pub message: Vec<u8>,
 }
 
 #[derive(Debug, Default)]
@@ -204,6 +205,7 @@ fn walk_commits(
             time,
             author_name: author.name.trim().to_str_lossy().into_owned(),
             author_email: author.email.trim().to_str_lossy().into_owned(),
+            message: decoded.message.to_vec(),
         });
     }
     Ok(())

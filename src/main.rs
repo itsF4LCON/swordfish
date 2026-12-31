@@ -21,7 +21,9 @@ use swordfish_git::rules::{discover_repo_config, RepoConfig, RuleSet};
 use swordfish_git::sarif::render_sarif;
 use swordfish_git::scan::now_unix;
 use swordfish_git::verify::{require_scope_path, verify_findings, VerifyEndpoints};
-use swordfish_git::{scan, scan_staged, ScanOptions, ScanResult, DEFAULT_MAX_BLOB_SIZE};
+use swordfish_git::{
+    scan, scan_directory, scan_staged, ScanOptions, ScanResult, DEFAULT_MAX_BLOB_SIZE,
+};
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
@@ -40,7 +42,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Scan a local git repository (read-only, offline)
+    /// Scan a local git repository or directory (read-only, offline)
     Scan(ScanArgs),
     /// Scan a GitHub repository including PR refs and fork networks (opt-in network)
     Github(GithubArgs),
@@ -48,6 +50,8 @@ enum Command {
     Gitlab(GitlabArgs),
     /// Diff two JSON scan reports (used in CI to warn on removed-but-in-history keys)
     Diff(DiffArgs),
+    /// List active detection rules (built-in + custom)
+    Rules(RulesArgs),
 }
 
 #[derive(clap::Args)]
@@ -99,6 +103,20 @@ enum DiffFormat {
 }
 
 #[derive(clap::Args)]
+struct RulesArgs {
+    #[arg(long, value_name = "FILE")]
+    rules: Option<PathBuf>,
+    #[arg(long, value_enum, default_value_t = RulesFormat::Pretty)]
+    format: RulesFormat,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum RulesFormat {
+    Pretty,
+    Json,
+}
+
+#[derive(clap::Args)]
 struct ScanArgs {
     #[arg(default_value = ".")]
     path: PathBuf,
@@ -106,6 +124,10 @@ struct ScanArgs {
     /// Scan only blobs staged in the git index (fast pre-commit hook mode)
     #[arg(long)]
     staged: bool,
+
+    /// Scan a plain directory tree (non-git or working tree) instead of git history
+    #[arg(long)]
+    dir: bool,
 
     /// Ignore any `.swordfish.toml` configuration file in the repository
     #[arg(long)]
@@ -188,6 +210,7 @@ fn main() -> ExitCode {
         Command::Github(args) => run_github(args),
         Command::Gitlab(args) => run_gitlab(args),
         Command::Diff(args) => run_diff(args),
+        Command::Rules(args) => run_rules(args),
     };
     match res {
         Ok(code) => ExitCode::from(code),
@@ -259,7 +282,9 @@ fn run_scan(args: ScanArgs) -> anyhow::Result<u8> {
         now,
         refs_only,
     };
-    let mut result = if args.staged {
+    let mut result = if args.dir {
+        scan_directory(opts)?
+    } else if args.staged {
         scan_staged(opts)?
     } else {
         scan(opts)?
@@ -383,6 +408,41 @@ fn run_diff(args: DiffArgs) -> anyhow::Result<u8> {
     } else {
         0
     })
+}
+
+fn run_rules(args: RulesArgs) -> anyhow::Result<u8> {
+    let rules = match &args.rules {
+        Some(path) => RuleSet::builtin_with_file(path)?,
+        None => RuleSet::builtin(),
+    };
+    let rendered = match args.format {
+        RulesFormat::Json => {
+            let items: Vec<serde_json::Value> = rules
+                .rules
+                .iter()
+                .map(|r| {
+                    serde_json::json!({
+                        "id": r.id,
+                        "description": r.description,
+                        "keywords": r.keywords.len(),
+                        "entropy": r.entropy,
+                        "revoke_url": swordfish_git::remediate::revoke_url_for(&r.id),
+                    })
+                })
+                .collect();
+            serde_json::to_string_pretty(&items)? + "\n"
+        }
+        RulesFormat::Pretty => {
+            let mut out = format!("swordfish active rules ({}):\n\n", rules.rules.len());
+            for r in &rules.rules {
+                out.push_str(&format!("  {:<28} {}\n", r.id, r.description));
+            }
+            out
+        }
+    };
+    let mut stdout = std::io::stdout().lock();
+    let _ = stdout.write_all(rendered.as_bytes());
+    Ok(0)
 }
 
 fn emit_output(result: &ScanResult, common: &CommonArgs, now: i64) -> anyhow::Result<u8> {

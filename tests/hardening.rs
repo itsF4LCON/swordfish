@@ -155,3 +155,81 @@ keywords = ["myorg_"]
     assert!(rules_nc.contains(&"aws-access-key-id"), "{rules_nc:?}");
     assert!(!rules_nc.contains(&"myorg-token"), "{rules_nc:?}");
 }
+
+#[test]
+fn detects_secrets_leaked_in_commit_messages() {
+    let fx = Fixture::new();
+    let tree = fx
+        .repo
+        .edit_tree(gix::ObjectId::empty_tree(gix::hash::Kind::Sha1))
+        .unwrap()
+        .write()
+        .unwrap()
+        .detach();
+    let time = format!("{T0} +0000");
+    let sig = gix::actor::SignatureRef {
+        name: "Alice".into(),
+        email: "alice@example.com".into(),
+        time: &time,
+    };
+    let msg = format!(
+        "fix auth\n\ncurl -H 'Authorization: Bearer {}'\n",
+        github_token()
+    );
+    let cid = fx
+        .repo
+        .commit_as(
+            sig,
+            sig,
+            "HEAD",
+            msg,
+            tree,
+            std::iter::empty::<gix::ObjectId>(),
+        )
+        .unwrap()
+        .detach();
+
+    let report = fx.json(T0 + DAY);
+    assert_eq!(report["stats"]["findings"], 1);
+    let f = finding(&report, "github-token");
+    assert_eq!(f["introduced"]["commit"], cid.to_string());
+    assert_eq!(f["introduced"]["path"], "<commit-message>");
+    assert_eq!(f["introduced"]["line"], 3);
+    assert_eq!(f["status"], "removed_but_in_history");
+    assert_eq!(f["severity"], "medium");
+}
+
+#[test]
+fn dir_mode_scans_non_git_directories_and_rules_subcommand_lists_all_rules() {
+    let dir = tempfile::tempdir().unwrap();
+    let sub = dir.path().join("nested");
+    std::fs::create_dir_all(&sub).unwrap();
+    std::fs::write(
+        sub.join("creds.env"),
+        format!("STRIPE_KEY={}\n", stripe_key()),
+    )
+    .unwrap();
+
+    let out = swordfish()
+        .args(["scan", "--dir", "--format", "json"])
+        .arg(dir.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["findings"][0]["rule_id"], "stripe-secret-key");
+    assert_eq!(report["findings"][0]["status"], "filesystem");
+    assert_eq!(report["findings"][0]["severity"], "critical");
+    assert_eq!(
+        report["findings"][0]["locations"][0]["path"],
+        "nested/creds.env"
+    );
+
+    let rules_out = swordfish()
+        .args(["rules", "--format", "json"])
+        .output()
+        .unwrap();
+    assert_eq!(rules_out.status.code(), Some(0));
+    let rules_json: serde_json::Value = serde_json::from_slice(&rules_out.stdout).unwrap();
+    assert!(rules_json.as_array().unwrap().len() >= 61);
+}

@@ -42,10 +42,11 @@ the binary is `swordfish`.
 ## Usage
 
 ```sh
-swordfish scan [PATH] [--format pretty|json|html|sarif] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only] [--staged] [--baseline FILE] [--verify --verify-scope FILE]
+swordfish scan [PATH] [--format pretty|json|html|sarif] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only] [--staged] [--dir] [--no-config] [--baseline FILE] [--verify --verify-scope FILE]
 swordfish github OWNER/REPO [--format pretty|json|html|sarif] [--no-forks] [--max-forks N] [--state FILE] [--baseline FILE]
 swordfish gitlab GROUP/PROJECT [--format pretty|json|html|sarif] [--no-forks] [--max-forks N] [--state FILE] [--baseline FILE]
 swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
+swordfish rules [--rules FILE] [--format pretty|json]
 ```
 
 | option | meaning |
@@ -57,6 +58,7 @@ swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
 | `--refs-only` | only scan commits reachable from refs (skip reflog and dangling objects) |
 | `--staged` | (`scan`) scan only blobs staged in the git index (fast pre-commit hook mode) |
+| `--dir` | (`scan`) scan a plain directory tree (non-git or working tree) in parallel |
 | `--no-config` | (`scan`) ignore any `.swordfish.toml` in the repository root |
 | `--baseline FILE` | suppress acknowledged fingerprints from a JSON report, TOML (`fingerprints = [...]`), or line-delimited file |
 | `--verify` | opt-in live-secret verification against provider APIs (requires `--verify-scope`) |
@@ -127,11 +129,14 @@ Cloudflare.
 
 ### Actionable remediation & blast radius
 
-Every finding includes a read-only `remediation` block in JSON, pretty terminal,
-and HTML reports:
+Every finding includes a deterministic **severity** (`critical`, `high`,
+`medium`, `low` — mapped to SARIF `security-severity` for GitHub Security tab
+sorting) and a read-only `remediation` block in JSON, pretty terminal, and HTML
+reports:
 - **Blast-radius summary** counting tags, remote branches, PR/MR refs, forks, and reflogs
 - **Direct provider revocation URL** (45+ rules mapped)
 - **Copy-pasteable purge command** (`git filter-repo` or `git reset HEAD`)
+- **Commit-message scanning** (catches provider tokens, private keys, JWTs, and DB URLs leaked inside commit messages)
 
 Exit codes: **0** no findings, **1** findings, **2** error. Drop it straight
 into CI.

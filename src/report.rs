@@ -47,6 +47,7 @@ pub struct FindingJson {
     pub description: String,
     pub secret: String,
     pub redacted: bool,
+    pub severity: &'static str,
     pub status: &'static str,
     pub reachable_via: &'static str,
     pub introduced: Option<IntroducedJson>,
@@ -97,6 +98,7 @@ pub fn status_str(status: Status) -> &'static str {
         Status::RemovedButInHistory => "removed_but_in_history",
         Status::UnreachableOnly => "unreachable_only",
         Status::Staged => "staged",
+        Status::Filesystem => "filesystem",
     }
 }
 
@@ -106,6 +108,7 @@ pub fn reachable_via_str(via: ReachableVia) -> &'static str {
         ReachableVia::Reflog => "reflog",
         ReachableVia::Dangling => "dangling",
         ReachableVia::Staged => "staged",
+        ReachableVia::Filesystem => "filesystem",
     }
 }
 
@@ -123,12 +126,21 @@ impl Report {
             .iter()
             .map(|f| {
                 let rule = &result.rules.rules[f.rule];
+                let severity = crate::remediate::compute_severity(
+                    &rule.id,
+                    f.status,
+                    f.reachable_via,
+                    &f.refs,
+                    &result.public_remotes,
+                    f.verification.as_ref(),
+                );
                 FindingJson {
                     fingerprint: fingerprint(&f.secret),
                     rule_id: rule.id.clone(),
                     description: rule.description.clone(),
                     secret: display_secret(f, show_secrets),
                     redacted: !show_secrets,
+                    severity: severity.as_str(),
                     status: status_str(f.status),
                     reachable_via: reachable_via_str(f.reachable_via),
                     introduced: f.introduced.as_ref().map(|intro| IntroducedJson {
@@ -332,15 +344,22 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
         let other_ref = f.status == status_str(Status::LiveOnOtherRef);
         let unreachable = f.status == status_str(Status::UnreachableOnly);
         let staged = f.status == status_str(Status::Staged);
-        let live = in_head || other_ref || staged;
+        let fs = f.status == status_str(Status::Filesystem);
+        let live = in_head || other_ref || staged || fs;
         let marker = if live {
             st.red("●")
         } else {
             st.yellow("●")
         };
+        let sev_badge = match f.severity {
+            "critical" => st.red("[CRITICAL]"),
+            "high" => st.yellow("[HIGH]"),
+            "medium" => st.cyan("[MEDIUM]"),
+            _ => st.dim("[LOW]"),
+        };
         let _ = writeln!(
             out,
-            "{marker} {} {}  {}  {}",
+            "{marker} {} {sev_badge} {}  {}  {}",
             st.dim(&format!("[{}/{total}]", i + 1)),
             st.bold(&f.rule_id),
             st.cyan(&f.secret),
@@ -348,6 +367,8 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
         );
         let status = if staged {
             st.red("STAGED FOR COMMIT (unstage before committing)")
+        } else if fs {
+            st.red("PRESENT ON FILESYSTEM")
         } else if in_head {
             st.red("LIVE IN HEAD")
         } else if other_ref {
@@ -412,7 +433,7 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
                 let painted = if live { st.red(&bar) } else { st.yellow(&bar) };
                 let _ = writeln!(out, "  {}  {painted}", label("timeline"));
             }
-        } else if !staged {
+        } else if !staged && !fs {
             let _ = writeln!(
                 out,
                 "  {}  {}",
@@ -422,6 +443,8 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
         }
         let reachable = if staged {
             st.red("git index (staged)")
+        } else if fs {
+            st.red("local filesystem")
         } else if !f.refs.is_empty() {
             summarize(&f.refs, MAX_LISTED, &st)
         } else if !f.reflogs.is_empty() {
