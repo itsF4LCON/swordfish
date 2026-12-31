@@ -71,11 +71,17 @@ regex = '''(?s)(-----BEGIN[ A-Z0-9_-]{0,100}PRIVATE KEY(?: BLOCK)?-----.{1,}?---
 keywords = ["-----begin"]
 
 [[rules]]
+id = "putty-private-key"
+description = "PuTTY SSH private key file (.ppk)"
+regex = '''(?s)(PuTTY-User-Key-File-[23]:\s*[A-Za-z0-9_-]+.{0,4000}?Private-Lines:\s*[1-9]\d*\r?\n[A-Za-z0-9+/=]{20,})'''
+keywords = ["putty-user-key-file-"]
+
+[[rules]]
 id = "private-key-der"
 description = "Base64-encoded DER/OpenSSH private key without PEM headers"
-regex = '''\b((?:MIIE[op][AQgw]IBAAKCAQEA|MIIC[XwQ]IBAAKBgQ|MIIEv[AQg]IBADANBgkqhkiG9w0BAQEFAASCBK|MIIEugIBADANBgkqhkiG9w0BAQEFAASCBK|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQ|MHcCAQEE|b3BlbnNzaC1rZXktdjE)[A-Za-z0-9+/]{64,}={0,2})(?:[^A-Za-z0-9+/=]|$)'''
+regex = '''\b((?:MIIE[op][AQgw]IBAAKCAQEA|MIIC[XwQ]IBAAKBgQ|MII[B-F][A-Za-z0-9+/]{2}IBADANBgkqhkiG9w0BAQEFAASC|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQ|MHcCAQEE|b3BlbnNzaC1rZXktdjE)[A-Za-z0-9+/]{64,}={0,2})(?:[^A-Za-z0-9+/=]|$)'''
 entropy = 4.0
-keywords = ["miie", "miic", "mighagea", "mhccaqee", "b3blbnnzac1rzxktdje"]
+keywords = ["miib", "miic", "miid", "miie", "miif", "mighagea", "mhccaqee", "b3blbnnzac1rzxktdje"]
 
 [[rules]]
 id = "jwk-private-key"
@@ -608,10 +614,38 @@ entropy = 3.2
 keywords = ["sk_"]
 
 [[rules]]
+id = "docker-swarm-join-token"
+description = "Docker Swarm cluster join token"
+regex = '''\b(SWMTKN-1-[0-9a-z]{48,52}-[0-9a-z]{24,26})\b'''
+entropy = 3.0
+keywords = ["swmtkn-1-"]
+
+[[rules]]
+id = "grafana-legacy-api-key"
+description = "Grafana legacy Base64 JSON API key"
+regex = '''\b(eyJrIjoi[A-Za-z0-9+/=_-]{40,256})(?:[^A-Za-z0-9+/=_-]|$)'''
+entropy = 3.5
+keywords = ["eyjrijoi"]
+
+[[rules]]
+id = "nats-nkey-seed"
+description = "NATS NKey private Ed25519 seed"
+regex = '''\b(S[AOUCNX]A[A-Z2-7]{55})\b'''
+entropy = 3.5
+keywords = ["saa", "sca", "sna", "soa", "sua", "sxa"]
+
+[[rules]]
+id = "paseto-secret-key"
+description = "PASETO symmetric local token or PASERK secret key"
+regex = '''\b((?:k[1-4]\.(?:local|secret|local-wrap\.pie|secret-wrap\.pie)|v[1-4]\.local)\.[A-Za-z0-9_-]{32,})(?:[^A-Za-z0-9_.-]|$)'''
+entropy = 3.5
+keywords = [".local.", ".secret.", ".local-wrap.", ".secret-wrap."]
+
+[[rules]]
 id = "ntlm-auth-token"
-description = "Base64-encoded NTLM authentication challenge/response blob"
-regex = '''\b(TlRMTVNTUAA[CD][A-Za-z0-9+/]{24,}={0,2})(?:[^A-Za-z0-9+/=]|$)'''
-keywords = ["tlrmtvntuaa"]
+description = "Base64-encoded NTLM Type 3 client authentication blob"
+regex = '''\b(TlRMTVNTUAAD[A-Za-z0-9+/]{24,}={0,2})(?:[^A-Za-z0-9+/=]|$)'''
+keywords = ["tlrmtvntuaad"]
 
 [[rules]]
 id = "http-basic-auth"
@@ -630,7 +664,7 @@ keywords = ["bearer ", "bearer\t"]
 description = "Template variables and obvious placeholders"
 regexes = [
   '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
   '''^\{\{''',
   '''^<[^>]+>$''',
   '''^[a-z_.\-]+$''',
@@ -641,7 +675,7 @@ stopwords = ["example", "sample", "placeholder", "changeme", "your_", "dummy", "
 [[rules]]
 id = "database-url-password"
 description = "URL or connection string with embedded credentials"
-regex = '''(?i)(?:https?|ftps?|s?ftp|ssh|smtps?|ldaps?|imaps?|pop3s?|socks[45]a?|ws(?:s)?|svn|git|pg|postgres(?:ql)?(?:\+[a-z0-9_-]+)?|mysql(?:\+[a-z0-9_-]+)?|mariadb(?:\+[a-z0-9_-]+)?|mssql(?:\+[a-z0-9_-]+)?|sqlserver|oracle(?:\+[a-z0-9_-]+)?|mongodb(?:\+srv)?|rediss?|amqps?|nats|clickhouse|cockroachdb|couchdb|elasticsearch|neo4j(?:\+s)?|bolt(?:\+s)?)://[^:/@\s'"]{1,64}:([^/@\s'"]{4,128})@[a-zA-Z0-9._%\[\]-]+(?::\d{1,5})?'''
+regex = '''(?i)\b[a-z][a-z0-9+.-]{1,24}://[^:/@\s'"]{0,64}:([^/@\s'";]{4,128})@[a-zA-Z0-9._%\[\]-]+(?::\d{1,5})?'''
 entropy = 1.5
 keywords = ["://"]
 
@@ -649,20 +683,22 @@ keywords = ["://"]
 description = "Template variables and obvious placeholder passwords"
 regexes = [
   '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
   '''^\{\{''',
   '''^<[^>]+>$''',
   '''^[0-9]+$''',
   '''^\*+$''',
-  '''(?i)^(?:your_?|my_?|the_?)?(?:pass(?:wd|word)?|pwd|secret|token)[_-]?(?:here)?$''',
+  '''(?i)^(?:your_?|my_?|the_?|test_?|fake_?|dummy_?)?(?:pass(?:wd|word)?|pwd|secret|token)[_-]?(?:here|[0-9]{1,4})?$''',
 ]
 stopwords = ["example", "changeme", "placeholder", "dummy", "your_", "redacted", "${", "<", "{{", "xxxx"]
 
 [[rules.allowlists]]
-description = "RFC 2606 example domains"
+description = "Non-credential schemes, RFC 2606 example domains, and placeholder hosts"
 regexTarget = "match"
 regexes = [
+  '''(?i)^(?:mailto|file|data|javascript|urn|about|blob)://''',
   '''(?i)@(?:[a-z0-9-]+\.)?example\.(?:com|net|org)\b''',
+  '''(?i)@[a-z0-9._-]+:(?:port|#####)\b''',
 ]
 
 [[rules]]
@@ -676,7 +712,7 @@ keywords = ["x-auth-token", "x-api-key", "x-access-token", "api-key"]
 description = "Placeholders, header names, and variable references"
 regexes = [
   '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
   '''^[a-z_.\-]+$''',
   '''^[A-Z_.\-]+$''',
   '''(?i)^X-[A-Za-z0-9-]+$''',
@@ -708,7 +744,7 @@ regexes = [
   '''^pk_(?:test|live|prod)_''',
   '''^\$(?:argon2(?:id|i|d)|2[aby]|scrypt|pbkdf2|[1568])\$''',
   '''^`?\$(?:\([A-Za-z0-9_.-]+\)|\{[A-Za-z0-9_.-]+\}|[A-Za-z_][A-Za-z0-9_]{2,})''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
 ]
 stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "<", "${"]
 
@@ -721,6 +757,29 @@ regexes = [
 ]
 
 [[rules]]
+id = "cli-flag-token"
+description = "Hardcoded API key or token passed via CLI flag"
+regex = '''(?i-u)(?:^|[\s"'`(])--(?:api[-_]?key|access[-_]?token|auth[-_]?token|secret[-_]?key|token)(?:=|[ \t]+)['"]?([A-Za-z0-9\-_.=+/]{16,256})['"]?(?:[\s'"`,;)]|$)'''
+entropy = 3.3
+keywords = ["--token", "--api-key", "--api_key", "--access-token", "--access_token", "--auth-token", "--auth_token", "--secret-key", "--secret_key"]
+
+[[rules.allowlists]]
+description = "Flags, template variables, paths, identifiers, UUIDs, and placeholders"
+regexes = [
+  '''^--?[a-zA-Z]''',
+  '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
+  '''^%[A-Za-z0-9_.-]+%''',
+  '''^\{\{''',
+  '''^<[^>]+>$''',
+  '''^[a-z_.\-]+$''',
+  '''^[A-Z_.\-]+$''',
+  '''^[A-Z][A-Z0-9_]+$''',
+  '''^/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+$''',
+  '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
+]
+stopwords = ["example", "sample", "placeholder", "changeme", "your_", "dummy", "redacted", "xxxx", "${", "<", "{{"]
+
+[[rules]]
 id = "sql-cli-password"
 description = "Hardcoded password in SQL statement, CLI flag, or setter call"
 regex = '''(?i-u)(?:(?:IDENTIFIED[ \t]+BY|(?:CREATE|ALTER)[ \t]+(?:USER|ROLE)[ \t]+['"`]?[A-Za-z0-9_.-]+['"`]?(?:[ \t]+[A-Za-z0-9_]+){0,4}[ \t]+PASSWORD)[ \t]+['"]([^'"\r\n]{4,128})['"]|(?:--password(?:=|[ \t]+)|-pass(?:in|out)[ \t]+pass:)['"]?([^\s'"`\\;,)]{4,128})['"]?|CURLOPT_(?:PROXY)?PASSWORD[ \t]*,[ \t]*['"]([^'"\r\n]{4,128})['"]|\.(?:set|with)(?:Password|Passwd|ApiKey|SecretKey|ClientSecret|AccessToken)\([ \t]*['"]([^'"\r\n]{5,128})['"][ \t]*\))'''
@@ -731,7 +790,7 @@ keywords = ["identified by", "identified\tby", "password", "passin", "passout", 
 description = "Template variables, flags, and obvious placeholders"
 regexes = [
   '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
   '''^%\([A-Za-z0-9_.-]+\)[a-z]?$''',
   '''^\{\{''',
   '''^\(\([A-Za-z0-9_.-]+\)?\)?$''',
@@ -750,7 +809,7 @@ stopwords = ["example", "sample", "placeholder", "changeme", "your_", "dummy", "
 [[rules]]
 id = "generic-password"
 description = "Hardcoded password assignment"
-regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:pass(?:wd|word)?|pwd)[a-z0-9_-]{0,12})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{6,128})['"`]|([0-9A-Za-z\-_.+/!@#$%^&*~()][0-9A-Za-z\-_.=+/!@#$%^&*~()]{4,126}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s;,)\]&]|\\[nr]|$))'''
+regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:pass(?:wd|word)?|pwd)[a-z0-9_-]{0,12})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{6,128})['"`]|([0-9A-Za-z\-_.+/!@#$%^&*~()][0-9A-Za-z\-_.=+/!@#$%^&*~()]{4,126}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s'"`,;)\]&]|\\[nr]|$))'''
 entropy = 2.2
 keywords = ["pass", "pwd"]
 
@@ -761,8 +820,9 @@ paths = [
 ]
 regexes = [
   '''^\$(?:argon2(?:id|i|d)|2[aby]|scrypt|pbkdf2|[1568])\$''',
+  '''^(?:sha(?:1|256|512)|md5|pbkdf2_sha256|argon2)\$[^$\s]+\$[A-Za-z0-9+/=]+$''',
   '''^`?\$(?:\([A-Za-z0-9_.-]+\)?|\{[A-Za-z0-9_.-]+\}?|[A-Za-z_][A-Za-z0-9_]{2,})''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
   '''^%\([A-Za-z0-9_.-]+\)[a-z]?$''',
   '''^\{\{''',
   '''^\(\([A-Za-z0-9_.-]+\)?\)?$''',
@@ -787,13 +847,15 @@ regexes = [
   '''(?i)^(?:my|test|fake|dummy|some)[_-]?pwd[0-9]?$''',
   '''(?i)^(?:pass(?:wd|word)?|pwd)[0-9]?$''',
   '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
+  '''^\d+(?:\.\d+){3,}$''',
   '''^pk_(?:test|live|prod)_''',
   '''^\*+$''',
+  '''^##+''',
   '''^[0-9]+$''',
 ]
 stopwords = [
   "example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy",
-  "redacted", "replace_me", "todo", "<", "${", "{{", "password_must", "mustbeatleast",
+  "redacted", "replace_me", "todo", "<", "${", "$(", "{{", "password_must", "mustbeatleast",
   "0123456789", "1234567890", "987654321", "876543210", "abcdefghij",
 ]
 
@@ -802,16 +864,19 @@ description = "Non-secret password metadata fields (files, hashes, widgets, poli
 regexTarget = "match"
 regexes = [
   '''(?i)(?:pass(?:wd|word)?|pwd)[_-]?(?:file|path|dir|hash|digest|salt|field|input|label|prompt|confirm|reset|policy|rules|length|min|max|regex|pattern|error|msg|message|hint|help|placeholder|type|name|col|header|param|env|var|ref|form|widget|validator|encoder|hasher|strength|strategy|provider|service|manager|handler|controller|store|repo|change|forgot|recovery|expired|history|timeout|attempts|retries|count|enabled|required|attribute|action|view|method|rate|through|status|state|result|fail|score|check|level|mode|flag|list)\b''',
+  '''(?i)hashed[_-]?pass(?:wd|word)?\b''',
   '''(?i)(?:pass(?:wd|word)|pwd)__(?:startswith|istartswith|endswith|iendswith|contains|icontains|exact|iexact|regex|iregex|isnull|in)\b''',
   '''(?i)\b(?:bypass|compass|passage|passport|passenger|surpass|encompass|trespass|overpass|underpass|outpass|passed|passing|passive|passer|passable|impasse|repasse)''',
+  '''(?i)pass(?:thru|through)''',
   '''(?i)public[_-]?key''',
   '''(?i)=\s*(?:""|''|``)\s+''',
+  '''(?i)=\s*["']\s*\)\.''',
 ]
 
 [[rules]]
 id = "generic-api-key"
 description = "Generic high-entropy secret assignment"
-regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:access|auth|api|credential|creds|key|secret|token)[a-z0-9_-]{0,16})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{10,200})['"`]|([0-9A-Za-z\-_.+/!@#$%^&*~()][0-9A-Za-z\-_.=+/!@#$%^&*~()]{8,198}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s;,)\]&]|\\[nr]|$))'''
+regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:access|auth|api|credential|creds|key|secret|token)[a-z0-9_-]{0,16})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{10,1024})['"`]|([0-9A-Za-z\-_.+/!@#$%^&*~()][0-9A-Za-z\-_.=+/!@#$%^&*~()]{8,198}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s'"`,;)\]&]|\\[nr]|$))'''
 entropy = 3.15
 keywords = ["access", "auth", "api", "credential", "creds", "key", "secret", "token"]
 
@@ -832,6 +897,9 @@ regexes = [
   '''^[A-Za-z_][A-Za-z0-9_.]*!{0,2}(?:\.[A-Za-z_][A-Za-z0-9_.]*)*\(''',
   '''^\([A-Za-z_][A-Za-z0-9_.]*(?:[\.,(\)]|\)?$)''',
   '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
+  '''^[a-z0-9][a-z0-9._-]*\.[a-z]{2,}/[a-z0-9._-]+$''',
+  '''^#[a-zA-Z0-9._-]+(?:/[a-zA-Z0-9._-]+)+$''',
+  '''^[A-Za-z0-9][A-Za-z0-9._-]*\.(?:conf|cfg|ini|ya?ml|json|toml|xml|txt|md|sh|py|js|mjs|cjs|ts|go|rs|java|rb|php|crt|cer|pub|log|sql|html|css|svg|png|jpg)$''',
   '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}!{0,2}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,38}!{0,2})*\.(?:[A-Za-z_]{2,38}|[A-Z][A-Z0-9_]{2,48})$''',
   '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.|forms\.|models\.)''',
   '''^[A-Z][A-Z0-9_]+(?:_[a-z]+_[A-Z0-9_]+)*$''',
@@ -841,26 +909,28 @@ regexes = [
   '''^(?:\.{1,2}/)?(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z]{1,6}$''',
   '''^(?:[A-Za-z0-9_.-]+-)[0-9a-f]{40}$''',
   '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
+  '''^\d+(?:\.\d+){3,}$''',
   '''^pk_(?:test|live|prod)_''',
   '''^\$(?:argon2(?:id|i|d)|2[aby]|scrypt|pbkdf2|[1568])\$''',
   '''^`?\$(?:\([A-Za-z0-9_.-]+\)?|\{[A-Za-z0-9_.-]+\}?|[A-Za-z_][A-Za-z0-9_]{2,})''',
-  '''^%[A-Za-z0-9_]+%''',
+  '''^%[A-Za-z0-9_.-]+%''',
   '''^%\([A-Za-z0-9_.-]+\)[a-z]?$''',
   '''^\{\{''',
   '''^\(\([A-Za-z0-9_.-]+\)?\)?$''',
   '''^--[a-z][a-z0-9_-]*''',
   '''^@[A-Za-z_][A-Za-z0-9_.]*$''',
   '''^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$''',
-  '''^[A-Za-z0-9_]+=[A-Za-z0-9_./-]+$''',
+  '''^[A-Za-z0-9_]+=[A-Za-z0-9_./-]+(?:&[A-Za-z0-9_]+=[A-Za-z0-9_./-]+)*$''',
+  '''^(?:sha(?:1|256|512)|md5|pbkdf2_sha256|argon2)\$[^$\s]+\$[A-Za-z0-9+/=]+$''',
 ]
-stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "todo", "0123456789", "1234567890", "987654321", "876543210", "abcdefghij", "abcdefg123", "<", "${", "{{"]
+stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "todo", "0123456789", "1234567890", "987654321", "876543210", "abcdefghij", "abcdefg123", "<", "${", "$(", "{{"]
 
 [[rules.allowlists]]
 description = "Non-secret identifier names (public keys, authors, caches, hashes, AWS request IDs)"
 regexTarget = "match"
 regexes = [
   '''(?i)public[_-]?key''',
-  '''(?i)(?:key[_-]?id|key[_-]?material[_-]?id|key[_-]?store[_-]?id|secret[_-]?id|token[_-]?id|credential[_-]?id|credential[_-]?name|credentials[_-]?error|credential[_-]?provider|handler[_-]?name|token[_-]?hash)\b''',
+  '''(?i)(?:key[_-]?id|key[_-]?material[_-]?id|key[_-]?store[_-]?id|key[_-]?store[_-]?name|key[_-]?root|topology[_-]?key|header[_-]?key|secret[_-]?id|token[_-]?id|credential[_-]?id|credential[_-]?name|credentials[_-]?error|credential[_-]?provider|handler[_-]?name|token[_-]?hash)\b''',
   '''(?i)\b(?:cache[_-]?key|primary[_-]?key|foreign[_-]?key|sort[_-]?key|idempotency[_-]?key|secret[_-]?hash|key[_-]?file|key[_-]?path|key[_-]?type|key[_-]?name|key[_-]?size|key[_-]?length|key[_-]?ring|key[_-]?store|key[_-]?vault|key[_-]?ref|key[_-]?pair|key[_-]?format|key[_-]?alg(?:orithm)?|author(?:[_-]?email|[_-]?name|[_-]?url|[_-]?id)?|authorizer|authority|auth[_-]?user[_-]?model|auth[_-]?backend|auth[_-]?method|auth[_-]?type|auth[_-]?url|auth[_-]?uri|auth[_-]?host|auth[_-]?domain|auth[_-]?provider|auth[_-]?scheme|auth[_-]?config|access[_-]?log|access[_-]?control|access[_-]?mode|access[_-]?type|api[_-]?url|api[_-]?uri|api[_-]?host|api[_-]?endpoint|api[_-]?version|api[_-]?path|api[_-]?base|api[_-]?doc|x-amz-apigw-id|x-amz-request-id|x-amz-id-2|token[_-]?type|token[_-]?url|token[_-]?uri|token[_-]?endpoint|token[_-]?issuer|token[_-]?name|token[_-]?header|token[_-]?format|token[_-]?prefix|token[_-]?file|token[_-]?path|sha(?:1|256|512)|md5|checksum|digest|integrity|etag|fingerprint)''',
   '''(?i)\b(?:monkey|hotkey|donkey|turkey|jockey|hockey|keyboard|keyframe|keystone|keyword|keypad|keychain|keyspace|keymap|bypass|compass)''',
   '''(?i)=\s*(?:""|''|``)\s+''',

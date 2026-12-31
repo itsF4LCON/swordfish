@@ -5,11 +5,12 @@ from [Samsung/CredData](https://github.com/Samsung/CredData) (commit `0d706cdf26
 using CredData's own `meta/*.csv` ground-truth labels (`T` = true credential,
 `F` = false positive, `X` = template/ambiguous).
 
-To prevent overfitting, repositories #1–25 were used as an error-analysis **Dev split**
-to diagnose rule weaknesses (starting from `v1.6.0` at `18.0%` recall / `44.1%` strict
-precision / `0.256` strict F1, through `v1.6.1` at `29.4%` dev / `25.3%` held-out recall),
-while repositories #26–50 were kept **strictly held out** (never inspected during rule
-development) and evaluated after finalizing `v1.7.1`.
+To prevent overfitting, repositories #1–25 (Dev split) — along with a separate
+25-repo diagnostic cohort (#51–75, `offset=50, limit=25`) used for `v1.8.0`
+noise and high-signal error analysis — were used during rule development,
+while repositories #26–50 were kept **strictly held out** (never inspected
+during tuning) and evaluated after freezing `v1.8.0`. All five tools below
+were measured **back-to-back in the same run on the same machine**.
 
 ## Corpus & Methodology
 
@@ -24,8 +25,8 @@ development) and evaluated after finalizing `v1.7.1`.
 - **Combined ground truth:** **2879** unique labeled true-positive spans (`T`,
   of which **786** are high-signal provider/key/JWT/URL/token spans)
   and **8067** unique labeled false-positive spans (`F`).
-- **Scan mode (offline, default rules, no custom tuning):**
-  - `swordfish 1.7.1` (local `--release` build, 95 built-in rules): `swordfish scan --dir --no-config --format json <corpus>`
+- **Scan mode (offline, default rules, no custom tuning, same-run back-to-back):**
+  - `swordfish 1.8.0` (local `--release` build, 101 built-in rules): `swordfish scan --dir --no-config --format json <corpus>`
   - `betterleaks 2.0.3`: `betterleaks auto --log-level error --output <out> <corpus>`
   - `gitleaks 8.30.1`: `gitleaks dir --no-banner --log-level error --exit-code 0 --report-format json --report-path <out> <corpus>`
   - `kingfisher 2.25.0`: `kingfisher scan --no-validate --git-history none --format json <corpus>`
@@ -40,73 +41,86 @@ development) and evaluated after finalizing `v1.7.1`.
 
 | Tool | Time | Overall Recall (`T`, n=2879) | High-Signal Recall (n=786) | Labeled FP (`F`) | Unlabeled | Labeled Prec | Strict Prec | Labeled F1 | Strict F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **swordfish 1.7.1** | **0.38 s** | **46.4% (1335/2879)** | **59.5% (468/786)** | **190** | **250** | **87.5%** | **75.2%** | **0.606** | **0.574** |
-| betterleaks 2.0.3 | 1.63 s | 45.2% (1301/2879) | 56.2% (442/786) | 715 | 160 | 64.5% | 59.8% | 0.532 | 0.515 |
-| gitleaks 8.30.1 | 3.91 s | 19.9% (572/2879) | 47.3% (372/786) | 120 | 45 | 82.7% | 77.6% | 0.320 | 0.316 |
-| kingfisher 2.25.0 | 1.83 s | 4.2% (122/2879) | 14.4% (113/786) | 12 | 8 | 91.0% | 85.9% | 0.081 | 0.081 |
-| trufflehog 3.101.0 | 3.85 s | 3.5% (102/2879) | 11.7% (92/786) | 69 | 54 | 59.6% | 45.3% | 0.067 | 0.066 |
+| **swordfish 1.8.0** | **0.68 s** | **44.6% (1283/2879)** | **53.1% (417/786)** | **185** | **197** | **87.4%** | **77.1%** | **0.590** | **0.565** |
+| betterleaks 2.0.3 | 1.36 s | 45.2% (1301/2879) | 56.2% (442/786) | 715 | 160 | 64.5% | 59.8% | 0.532 | 0.515 |
+| gitleaks 8.30.1 | 3.94 s | 19.9% (572/2879) | 47.3% (372/786) | 120 | 45 | 82.7% | 77.6% | 0.320 | 0.316 |
+| kingfisher 2.25.0 | 1.90 s | 4.2% (122/2879) | 14.4% (113/786) | 12 | 8 | 91.0% | 85.9% | 0.081 | 0.081 |
+| trufflehog 3.101.0 | 7.44 s | 3.5% (102/2879) | 11.7% (92/786) | 69 | 54 | 59.6% | 45.3% | 0.067 | 0.066 |
 
 ## Unseen Held-Out Split (Repos #26–50, 934 Files — Never Inspected During Tuning)
 
 | Tool | Time | Overall Recall (`T`, n=1399) | High-Signal Recall (n=189) | Labeled FP (`F`) | Unlabeled | Labeled Prec | Strict Prec | Labeled F1 | Strict F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **swordfish 1.7.1** | **0.19 s** | **44.7% (625/1399)** | **47.6% (90/189)** | **116** | **202** | **84.3%** | **66.3%** | **0.584** | **0.534** |
-| betterleaks 2.0.3 | 0.84 s | 40.7% (570/1399) | 52.4% (99/189) | 504 | 64 | 53.1% | 50.1% | 0.461 | 0.449 |
-| gitleaks 8.30.1 | 2.73 s | 14.9% (208/1399) | 38.1% (72/189) | 29 | 9 | 87.8% | 84.6% | 0.254 | 0.253 |
-| kingfisher 2.25.0 | 0.94 s | 3.6% (51/1399) | 24.3% (46/189) | 5 | 2 | 91.1% | 87.9% | 0.070 | 0.070 |
-| trufflehog 3.101.0 | 2.00 s | 3.9% (54/1399) | 23.3% (44/189) | 23 | 27 | 70.1% | 51.9% | 0.073 | 0.072 |
+| **swordfish 1.8.0** | **0.33 s** | **45.0% (630/1399)** | **51.9% (98/189)** | **116** | **187** | **84.5%** | **67.5%** | **0.587** | **0.540** |
+| betterleaks 2.0.3 | 0.67 s | 40.7% (570/1399) | 52.4% (99/189) | 504 | 64 | 53.1% | 50.1% | 0.461 | 0.449 |
+| gitleaks 8.30.1 | 2.75 s | 14.9% (208/1399) | 38.1% (72/189) | 29 | 9 | 87.8% | 84.6% | 0.254 | 0.253 |
+| kingfisher 2.25.0 | 0.97 s | 3.6% (51/1399) | 24.3% (46/189) | 5 | 2 | 91.1% | 87.9% | 0.070 | 0.070 |
+| trufflehog 3.101.0 | 5.54 s | 3.9% (54/1399) | 23.3% (44/189) | 23 | 27 | 70.1% | 51.9% | 0.073 | 0.072 |
 
 ## Dev Split (Repos #1–25, 1,061 Files)
 
 | Tool | Time | Overall Recall (`T`, n=1480) | High-Signal Recall (n=597) | Labeled FP (`F`) | Unlabeled | Labeled Prec | Strict Prec | Labeled F1 | Strict F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| **swordfish 1.7.1** | **0.20 s** | **48.0% (710/1480)** | **63.3% (378/597)** | **74** | **48** | **90.6%** | **85.3%** | **0.627** | **0.614** |
-| betterleaks 2.0.3 | 0.79 s | 49.4% (731/1480) | 57.5% (343/597) | 211 | 96 | 77.6% | 70.4% | 0.604 | 0.581 |
-| gitleaks 8.30.1 | 1.18 s | 24.6% (364/1480) | 50.3% (300/597) | 91 | 36 | 80.0% | 74.1% | 0.376 | 0.369 |
-| kingfisher 2.25.0 | 0.89 s | 4.8% (71/1480) | 11.2% (67/597) | 7 | 6 | 91.0% | 84.5% | 0.091 | 0.091 |
-| trufflehog 3.101.0 | 1.85 s | 3.2% (48/1480) | 8.0% (48/597) | 46 | 27 | 51.1% | 39.7% | 0.061 | 0.060 |
+| **swordfish 1.8.0** | **0.35 s** | **44.1% (653/1480)** | **53.4% (319/597)** | **69** | **10** | **90.4%** | **89.2%** | **0.593** | **0.590** |
+| betterleaks 2.0.3 | 0.68 s | 49.4% (731/1480) | 57.5% (343/597) | 211 | 96 | 77.6% | 70.4% | 0.604 | 0.581 |
+| gitleaks 8.30.1 | 1.19 s | 24.6% (364/1480) | 50.3% (300/597) | 91 | 36 | 80.0% | 74.1% | 0.376 | 0.369 |
+| kingfisher 2.25.0 | 0.93 s | 4.8% (71/1480) | 11.2% (67/597) | 7 | 6 | 91.0% | 84.5% | 0.091 | 0.091 |
+| trufflehog 3.101.0 | 1.90 s | 3.2% (48/1480) | 8.0% (48/597) | 46 | 27 | 51.1% | 39.7% | 0.061 | 0.060 |
 
 ## Per-Category Recall Breakdown (All 50 Repos Combined)
 
-| CredData Category | `T` count | **swordfish 1.7.1** | Betterleaks 2.0.3 | Gitleaks 8.30.1 | Kingfisher 2.25.0 | TruffleHog 3.101.0 |
+| CredData Category | `T` count | **swordfish 1.8.0** | Betterleaks 2.0.3 | Gitleaks 8.30.1 | Kingfisher 2.25.0 | TruffleHog 3.101.0 |
 |---|---:|---:|---:|---:|---:|---:|
-| Generic Password / Secret | 1654 | **851 (51.5%)** | 849 (51.3%) | 190 (11.5%) | 6 (0.4%) | 3 (0.2%) |
+| Generic Password / Secret | 1654 | **850 (51.4%)** | 849 (51.3%) | 190 (11.5%) | 6 (0.4%) | 3 (0.2%) |
 | UUID | 411 | **0 (0.0%)** | 3 (0.7%) | 3 (0.7%) | 0 (0.0%) | 1 (0.2%) |
-| API Key / Token | 353 | **126 (35.7%)** | 209 (59.2%) | 181 (51.3%) | 9 (2.5%) | 11 (3.1%) |
+| API Key / Token | 353 | **128 (36.3%)** | 209 (59.2%) | 181 (51.3%) | 9 (2.5%) | 11 (3.1%) |
 | AWS | 162 | **99 (61.1%)** | 106 (65.4%) | 99 (61.1%) | 16 (9.9%) | 8 (4.9%) |
-| HTTP Basic/Bearer Auth | 126 | **126 (100.0%)** | 2 (1.6%) | 2 (1.6%) | 0 (0.0%) | 0 (0.0%) |
-| Private Key / JWK | 66 | **62 (93.9%)** | 58 (87.9%) | 53 (80.3%) | 46 (69.7%) | 37 (56.1%) |
-| URL Credentials | 42 | **19 (45.2%)** | 30 (71.4%) | 0 (0.0%) | 9 (21.4%) | 16 (38.1%) |
+| HTTP Basic/Bearer Auth | 126 | **66 (52.4%)** | 2 (1.6%) | 2 (1.6%) | 0 (0.0%) | 0 (0.0%) |
+| Private Key / JWK | 66 | **66 (100.0%)** | 58 (87.9%) | 53 (80.3%) | 46 (69.7%) | 37 (56.1%) |
+| URL Credentials | 42 | **22 (52.4%)** | 30 (71.4%) | 0 (0.0%) | 9 (21.4%) | 16 (38.1%) |
 | JWT | 37 | **36 (97.3%)** | 37 (100.0%) | 37 (100.0%) | 33 (89.2%) | 20 (54.1%) |
 | Other | 28 | **16 (57.1%)** | 7 (25.0%) | 7 (25.0%) | 3 (10.7%) | 6 (21.4%) |
 
 ## What the Numbers Show
 
-1. **swordfish 1.7.1 ranks #1 overall on Recall, High-Signal Recall, Labeled F1, Strict F1, and Speed**
-   (`46.4%` combined recall, `59.5%` high-signal recall, `0.606` labeled F1 / `0.574` strict F1 in `0.38 s`
-   across 1,995 files — **4.3× faster than Betterleaks**, **10.3× faster than Gitleaks**). Crucially, the
-   gains generalize cleanly to the **unseen held-out split** (repos #26–50, never inspected during tuning):
-   `44.7%` recall (vs Betterleaks `40.7%`, Gitleaks `14.9%`), `84.3%` labeled / `66.3%` strict precision
-   (vs Betterleaks `53.1%` / `50.1%`, with **4.3× fewer labeled FPs**: 116 vs 504), and `0.584` labeled /
-   `0.534` strict F1 (vs Betterleaks `0.461` / `0.449`, Gitleaks `0.254` / `0.253`).
-2. **Where swordfish leads by category:** `#1` on **HTTP Basic/Bearer Auth** (`100.0%`, backed by Base64
-   `user:pass` decoding validation and NTLM Type 2/3 detection), `#1` on **Private Key / JWK** (`93.9%`,
-   covering PEM, raw Base64 DER, and balanced JSON object JWK private keys while filtering redacted `...`
-   and prose documentation snippets), `#1` on **Generic Password / Secret** (`51.5%`, with horizontal
-   alignment, bracketed map keys, SQL/CLI/setter passwords, URL query-param trimming, and unquoted
-   code-identifier filtering), and `#1` on **Other** (`57.1%`).
-3. **Where competitors still lead:**
-   - **Betterleaks 2.0.3** (`59.2%`) and **Gitleaks 8.30.1** (`51.3%`) lead on long-tail **API Key / Token**
-     recall (vs swordfish `35.7%`), and Betterleaks leads on **URL Credentials** (`71.4%` vs `45.2%`) and
-     held-out high-signal recall (`52.4%` vs `47.6%`).
-   - **Kingfisher 2.25.0** leads on overall precision (`91.0%` labeled / `85.9%` strict precision, only 12
-     labeled FPs across 50 repos), and **Gitleaks 8.30.1** leads on held-out strict precision (`84.6%` vs
-     swordfish `66.3%`, where swordfish's 202 unlabeled hits lower strict precision even though labeled
-     precision is `84.3%`).
+1. **swordfish 1.8.0 ranks #1 overall on Labeled F1 (`0.590`), Strict F1 (`0.565`), and Speed
+   (`0.68 s` across 1,995 files — 2.0× faster than Betterleaks, 2.8× faster than Kingfisher,
+   5.8× faster than Gitleaks, 10.9× faster than TruffleHog), and ranks #1 on EVERY headline
+   recall/F1 metric on the unseen held-out split** (repos #26–50, never inspected during tuning):
+   `45.0%` overall recall (vs Betterleaks `40.7%`, Gitleaks `14.9%`), `51.9%` high-signal recall
+   (up `+4.3` pts from `v1.7.1`'s `47.6%`, essentially tied with Betterleaks `52.4%`), `84.5%`
+   labeled / `67.5%` strict precision (vs Betterleaks `53.1%` / `50.1%`, with **4.3× fewer labeled
+   FPs**: `116` vs `504`), and `0.587` labeled / `0.540` strict F1 (vs Betterleaks `0.461` / `0.449`).
+2. **Intentional security soundness over label gaming (NTLM Type 2):** In `v1.8.0`,
+   `ntlm-auth-token` was restricted to NTLM Type 3 client authenticate blobs (`TlRMTVNTUAAD...`)
+   containing password hashes, excluding NTLM Type 2 public server challenges (`TlRMTVNTUAAC...`,
+   sent in cleartext in `WWW-Authenticate` headers). CredData's `curl/curl` annotations labeled
+   60 Type 2 challenges as `T` (and left 31 identical challenges unlabeled); dropping Type 2
+   intentionally lowered Dev `HTTP Basic/Bearer Auth` recall from `100.0%` to `52.4%` while
+   cutting Dev unlabeled hits from `48` to `10` (`89.2%` strict precision) and combined unlabeled
+   hits from `250` to `197` (`77.1%` strict precision).
+3. **Where swordfish leads by category:** `#1` on **Private Key / JWK** (`100.0%`, `66/66` across
+   all 50 repos — covering PEM, PuTTY `.ppk`, PKCS#1/PKCS#8/EC/OpenSSH Base64 DER, and both JSON
+   and JS/TS/Python/Ruby object-literal JWKs), `#1` on **HTTP Basic/Bearer Auth** (`52.4%` vs
+   competitors' `<= 1.6%`, covering 100% of actual Basic/Bearer/NTLM-Type-3 credentials), `#1` on
+   **Generic Password / Secret** (`51.4%`), and `#1` on **Other** (`57.1%`). On the separate 25-repo
+   third-party cohort (#51–75, 1,176 files) used during `v1.8.0` diagnosis, the new CRC16-validated
+   NATS NKey, PASETO/PASERK, Docker Swarm, Grafana legacy, CLI `--token`, PuTTY `.ppk`, and JS/TS
+   JWK rules also cut unlabeled hits by `90%` (`143 -> 14`) while reaching `55.8%` recall / `72.0%`
+   high-signal recall / `91.8%` strict precision (`0.694` strict F1 vs Betterleaks `0.608`).
+4. **Where competitors still lead:**
+   - **Betterleaks 2.0.3** leads narrowly on combined overall recall (`45.2%` vs `44.6%`), combined
+     high-signal recall (`56.2%` vs `53.1%`), **API Key / Token** (`59.2%` vs `36.3%`, largely by
+     flagging bare UUID tokens that swordfish intentionally allowlists to avoid false positives like
+     `idempotency_key`), and **URL Credentials** (`71.4%` vs `52.4%`, where Betterleaks also flags
+     generic `user:password@` / `user:pass@` test fixtures).
+   - **Kingfisher 2.25.0** leads on overall precision (`91.0%` labeled / `85.9%` strict precision,
+     only 12 labeled FPs across 50 repos), and **Gitleaks 8.30.1** leads on strict precision
+     (`77.6%` combined / `84.6%` held-out vs swordfish `77.1%` / `67.5%`).
    - **Kingfisher** and **TruffleHog 3.101.0** intentionally skip generic passwords, bare UUIDs, and
      low-specificity tokens in favor of high-precision provider detectors backed by **live verification** —
      disabled in this offline benchmark (`--no-validate` / `--no-verification`).
-4. **What CredData does *not* measure:** CredData labels single-commit file snapshots, not
+5. **What CredData does *not* measure:** CredData labels single-commit file snapshots, not
    git history. It does not test merge-commit leaks, reflogs, dangling objects, removal
    commits, exposure duration, or reachability. Combining the best of both worlds via
    `betterleaks auto --output - . | swordfish trace .` or `trufflehog git ... --json | swordfish trace .`

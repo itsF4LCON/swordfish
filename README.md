@@ -107,7 +107,7 @@ Exit codes: **0** no findings, **1** findings, **2** error.
 
 Key options:
 - `--format`: `pretty` (default), `json` (schema v1), `html` (self-contained offline timeline with CSV/JSON export), or `sarif` (SARIF 2.1.0 for GitHub Code Scanning).
-- `--rules FILE`: extend or override the 95 built-in rules ([docs/RULES.md](docs/RULES.md)).
+- `--rules FILE`: extend or override the 101 built-in rules ([docs/RULES.md](docs/RULES.md)).
 - `--staged` / `--dir`: fast pre-commit index scan or plain directory scan.
 - `--baseline FILE`: suppress acknowledged SHA-256 fingerprints (JSON report, TOML, or line-delimited).
 - `--no-config` / `--trust-repo-config`: `.swordfish.toml` is ignored automatically in CI unless `--trust-repo-config` is explicitly passed.
@@ -143,30 +143,34 @@ annotates removal commits with `"Rotate this key"`.
 - **Third-party labeled head-to-head (Samsung CredData, 50 repos / 1,995 files):**
   Evaluated across 50 pinned open-source repositories (25 dev + 25 **unseen
   held-out**, 2,879 labeled true secrets, 8,067 labeled false positives) in
-  offline default mode. **swordfish 1.7.1** (local `--release` build) ranks
-  **#1 on Overall Recall (`46.4%`), High-Signal Recall (`59.5%`), Labeled F1
-  (`0.606`), Strict F1 (`0.574`), and Speed (`0.38 s` — 4.3× faster than
-  Betterleaks, 10.3× faster than Gitleaks)**, with **`87.5%` labeled / `75.2%`
-  strict precision** (`190` labeled FPs vs Betterleaks's `715`). On the
-  **unseen held-out split** (never inspected during tuning), swordfish scores
-  `44.7%` recall, `84.3%` labeled / `66.3%` strict precision, and `0.534`
-  strict F1 — ahead of **Betterleaks 2.0.3** (`40.7%` recall, `50.1%` strict
+  offline default mode, with all five tools measured back-to-back in the same
+  run. **swordfish 1.8.0** (local `--release` build, 101 built-in rules) ranks
+  **#1 on Labeled F1 (`0.590`), Strict F1 (`0.565`), Private Key / JWK recall
+  (`100.0%`, `66/66`), and Speed (`0.68 s` — 2.0× faster than Betterleaks,
+  5.8× faster than Gitleaks, 10.9× faster than TruffleHog)**, with **`87.4%`
+  labeled / `77.1%` strict precision** (`185` labeled FPs vs Betterleaks's
+  `715`) and `44.6%` overall / `53.1%` high-signal recall (intentionally
+  excluding non-secret NTLM Type 2 public server challenges). On the **unseen
+  held-out split** (never inspected during tuning), swordfish ranks **#1 on
+  Overall Recall (`45.0%`), Labeled F1 (`0.587`), and Strict F1 (`0.540`)**
+  with `51.9%` high-signal recall and `84.5%` labeled / `67.5%` strict
+  precision — ahead of **Betterleaks 2.0.3** (`40.7%` recall, `50.1%` strict
   precision, `0.449` strict F1) and **Gitleaks 8.30.1** (`14.9%` recall,
-  `84.6%` strict precision, `0.253` strict F1). **Kingfisher 2.25.0** (`91.0%`
-  labeled precision) and **TruffleHog 3.101.0** focus on live provider
-  verification (disabled offline), while Betterleaks/Gitleaks still lead on
-  long-tail `API Key / Token` recall. Full split tables, per-category
-  breakdowns, and pinned commits are in
-  [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). Pair `betterleaks`
-  or `trufflehog` with `swordfish trace` to combine their detectors with full
-  git-DAG timeline forensics.
+  `84.6%` strict precision, `0.253` strict F1). **Betterleaks 2.0.3** leads
+  narrowly on combined overall recall (`45.2%`) and long-tail `API Key / Token`
+  / `URL Credentials` recall, while **Kingfisher 2.25.0** (`91.0%` labeled
+  precision) and **TruffleHog 3.101.0** focus on live provider verification
+  (disabled offline). Full split tables, per-category breakdowns, and pinned
+  commits are in [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). Pair
+  `betterleaks` or `trufflehog` with `swordfish trace` to combine their
+  detectors with full git-DAG timeline forensics.
 - **Speed (full git history):** Deduplicates blobs across history, prunes
   unchanged subtrees, and runs a two-stage Aho-Corasick + regex pipeline in
   parallel with rayon. Scans `rust-lang/cargo` (25k commits, 62k blobs) in
   **1.66 s** and `cli/cli` (14k commits, 31k blobs) in **651 ms**.
 - **Timeline & git edge-case accuracy (synthetic corpus):** On our author-built
   **synthetic** 6-seed git-history benchmark (`bench/accuracy/`, measured with
-  a local `--release` build of `v1.7.1`), swordfish achieves **100.0% leak
+  a local `--release` build of `v1.8.0`), swordfish achieves **100.0% leak
   timeline accuracy** (exact intro/removal commits, evil merges, reflogs,
   dangling objects), **98.9% in-scope / 99.1% reachable recall** on the default
   seed (`100.0%` / `1.000` F1 on seed 1, `97.2%`–`100.0%` across seeds), and

@@ -350,10 +350,8 @@ pub fn scan_staged(opts: ScanOptions) -> Result<ScanResult> {
 /// Scan a plain directory tree (non-git or working tree) in parallel.
 pub fn scan_directory(opts: ScanOptions) -> Result<ScanResult> {
     let started = Instant::now();
-    let root = opts
-        .path
-        .canonicalize()
-        .unwrap_or_else(|_| opts.path.clone());
+    let root_canon = opts.path.canonicalize().ok();
+    let root = root_canon.clone().unwrap_or_else(|| opts.path.clone());
     if !root.exists() {
         anyhow::bail!("path does not exist: {}", opts.path.display());
     }
@@ -366,7 +364,16 @@ pub fn scan_directory(opts: ScanOptions) -> Result<ScanResult> {
             .unwrap_or_else(|| root.display().to_string());
         files.push((name, root.clone()));
     } else {
-        collect_dir_files(&root, &root, &mut files);
+        let mut visited = HashSet::new();
+        visited.insert(root.clone());
+        collect_dir_files(
+            &root,
+            root_canon.as_deref(),
+            &root,
+            0,
+            &mut visited,
+            &mut files,
+        );
     }
 
     let detector = Detector::new(opts.rules);
@@ -484,7 +491,34 @@ pub fn scan_directory(opts: ScanOptions) -> Result<ScanResult> {
     })
 }
 
-fn collect_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) {
+const MAX_DIR_DEPTH: usize = 128;
+
+fn is_dir_junction_or_link(path: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        // On Windows, `FileType::is_symlink()` returns `false` for NTFS directory junctions
+        // (`IO_REPARSE_TAG_MOUNT_POINT`), whereas `fs::read_link()` succeeds on both symlinks
+        // and mount-point junctions (while failing on ordinary and OneDrive cloud directories).
+        if std::fs::read_link(path).is_ok() {
+            return true;
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = path;
+    false
+}
+
+fn collect_dir_files(
+    root: &Path,
+    root_canon: Option<&Path>,
+    dir: &Path,
+    depth: usize,
+    visited: &mut HashSet<PathBuf>,
+    out: &mut Vec<(String, PathBuf)>,
+) {
+    if depth >= MAX_DIR_DEPTH {
+        return;
+    }
     let Ok(entries) = std::fs::read_dir(dir) else {
         return;
     };
@@ -504,7 +538,25 @@ fn collect_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) 
             ) {
                 continue;
             }
-            collect_dir_files(root, &path, out);
+            if is_dir_junction_or_link(&path) {
+                continue;
+            }
+            let key = match root_canon {
+                Some(rc) => {
+                    let Ok(canon) = path.canonicalize() else {
+                        continue;
+                    };
+                    if !canon.starts_with(rc) {
+                        continue;
+                    }
+                    canon
+                }
+                None => path.clone(),
+            };
+            if !visited.insert(key) {
+                continue;
+            }
+            collect_dir_files(root, root_canon, &path, depth + 1, visited, out);
         } else if ft.is_file() {
             let rel = path
                 .strip_prefix(root)
@@ -544,7 +596,10 @@ fn append_commit_message_findings(
                     r.path.is_none()
                         && !matches!(
                             r.id.as_str(),
-                            "generic-api-key" | "generic-password" | "sql-cli-password"
+                            "generic-api-key"
+                                | "generic-password"
+                                | "sql-cli-password"
+                                | "cli-flag-token"
                         )
                 })
                 .collect();

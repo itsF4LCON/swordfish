@@ -75,8 +75,12 @@ pub fn compute_severity(
             | "openai-api-key"
             | "anthropic-api-key"
             | "private-key"
+            | "putty-private-key"
             | "private-key-der"
             | "jwk-private-key"
+            | "nats-nkey-seed"
+            | "paseto-secret-key"
+            | "docker-swarm-join-token"
             | "database-url-password"
             | "hashicorp-vault-token"
             | "onepassword-service-token"
@@ -246,7 +250,7 @@ pub fn revoke_url_for(rule_id: &str) -> Option<&'static str> {
         "sentry-auth-token" | "sentry" | "sentry-access-token" => {
             Some("https://sentry.io/settings/account/api/auth-tokens/")
         }
-        "grafana-token" | "grafana" | "grafana-api-key" => {
+        "grafana-token" | "grafana-legacy-api-key" | "grafana" | "grafana-api-key" => {
             Some("https://grafana.com/profile/api-keys")
         }
         "square-access-token" | "square" => Some("https://developer.squareup.com/apps"),

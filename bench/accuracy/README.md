@@ -19,9 +19,9 @@ merge diffs).
 
 ## Summary
 
-### Current (`swordfish v1.7.1`, author-built synthetic corpus)
+### Current (`swordfish v1.8.0`, author-built synthetic corpus)
 
-Measured with a local `--release` build of `swordfish 1.7.1` (default 95 rules)
+Measured with a local `--release` build of `swordfish 1.8.0` (default 101 rules)
 across the same six synthetic seeds (`238` planted secrets, `57` decoys per
 seed). Note that this is an author-built **synthetic** corpus (see
 [Limits](#limits) below); for third-party labeled ground truth across 50 real

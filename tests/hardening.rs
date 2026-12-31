@@ -233,7 +233,7 @@ fn dir_mode_scans_non_git_directories_and_rules_subcommand_lists_all_rules() {
         .unwrap();
     assert_eq!(rules_out.status.code(), Some(0));
     let rules_json: serde_json::Value = serde_json::from_slice(&rules_out.stdout).unwrap();
-    assert!(rules_json.as_array().unwrap().len() >= 61);
+    assert!(rules_json.as_array().unwrap().len() >= 101);
 }
 
 #[test]
@@ -596,4 +596,89 @@ fn dir_mode_skips_symlinks_and_symlink_loops() {
 
     assert_eq!(res.findings.len(), 1, "only real.env should be scanned");
     assert_eq!(res.findings[0].secret, real_secret.as_bytes());
+}
+
+#[cfg(windows)]
+#[test]
+fn dir_mode_skips_windows_ntfs_junctions_and_junction_cycles() {
+    struct JunctionGuard(Vec<std::path::PathBuf>);
+    impl Drop for JunctionGuard {
+        fn drop(&mut self) {
+            for p in &self.0 {
+                let _ = std::fs::remove_dir(p);
+            }
+        }
+    }
+
+    let parent = tempfile::tempdir().unwrap();
+    let outside_dir = parent.path().join("outside");
+    std::fs::create_dir_all(&outside_dir).unwrap();
+    std::fs::write(
+        outside_dir.join("outside.env"),
+        format!("GITHUB_TOKEN={}\n", github_token()),
+    )
+    .unwrap();
+
+    let scan_dir = parent.path().join("tree");
+    let nested = scan_dir.join("nested");
+    std::fs::create_dir_all(&nested).unwrap();
+    let real_secret = stripe_key();
+    std::fs::write(
+        nested.join("real.env"),
+        format!("STRIPE_KEY={real_secret}\n"),
+    )
+    .unwrap();
+
+    let junc_escape = scan_dir.join("escape");
+    let junc_loop = scan_dir.join("loop");
+    let junc_nested_loop = nested.join("up");
+    let mut guard = JunctionGuard(Vec::new());
+
+    for (link, target) in [
+        (&junc_escape, &outside_dir),
+        (&junc_loop, &scan_dir),
+        (&junc_nested_loop, &scan_dir),
+    ] {
+        let status = std::process::Command::new("cmd")
+            .args(["/C", "mklink", "/J"])
+            .arg(link)
+            .arg(target)
+            .status()
+            .expect("cmd mklink /J");
+        assert!(status.success(), "mklink /J failed for {link:?}");
+        guard.0.push(link.clone());
+    }
+
+    let started = Instant::now();
+    let res = swordfish_git::scan_directory(swordfish_git::ScanOptions {
+        path: scan_dir,
+        rules: RuleSet::builtin(),
+        max_blob_size: 1024 * 1024,
+        now: T0,
+        refs_only: false,
+    })
+    .unwrap();
+
+    assert!(
+        started.elapsed().as_secs() < 5,
+        "junction cycle scan took {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        res.findings.len(),
+        1,
+        "only nested/real.env should be scanned (junctions must not cycle or escape): {:?}",
+        res.findings
+            .iter()
+            .map(|f| (
+                &f.locations,
+                String::from_utf8_lossy(&f.secret).into_owned()
+            ))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(res.findings[0].secret, real_secret.as_bytes());
+    assert_eq!(
+        res.findings[0].locations[0].path.as_deref(),
+        Some("nested/real.env")
+    );
 }
