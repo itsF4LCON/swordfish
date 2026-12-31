@@ -315,11 +315,21 @@ fn verify_scope_rejects_spoofed_git_config_remote_and_purge_uses_replace_text() 
 fn purge_command_covers_commit_messages_and_multiline_private_keys() {
     let fx = Fixture::new();
     let tok = github_token();
-    let pem_body = "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB\n\
-                    aNY8nMnFTnJCZPnzrGT3JOMZTqLlhEAcSv9zHgIYOgdvbTn4bOTTHnSBmTyqh8Y\n";
-    let pem = format!(
-        "-----BEGIN RSA {k}-----\n{pem_body}-----END RSA {k}-----\n",
+    let before_pem = format!(
+        "-----BEGIN EC {k}-----\nBEFORE_UNRELATED_KEY_STAY_INTACT_0123456789abcdef\n-----END EC {k}-----\n",
         k = "PRIVATE KEY"
+    );
+    let target_line = "MIIEowIBAAKCAQEA+0Z3VS5JJ+cds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2y";
+    let target_pem = format!(
+        "-----BEGIN RSA {k}-----\n{target_line}\naNY8nMnFTnJCZPnzrGT3JOMZTqLlhEAcSv9zHgIYOgdvbTn4bOTTHnSBmTyqh8Y\n-----END RSA {k}-----\n",
+        k = "PRIVATE KEY"
+    );
+    let after_pem = format!(
+        "-----BEGIN OPENSSH {k}-----\nAFTER_UNRELATED_KEY_STAY_INTACT_fedcba9876543210\n-----END OPENSSH {k}-----\n",
+        k = "PRIVATE KEY"
+    );
+    let bundle_pem = format!(
+        "{before_pem}config_before_target = keep_me\n{target_pem}config_after_target = keep_me_too\n{after_pem}"
     );
     let file_body = format!("export TOKEN={tok}\n");
 
@@ -328,12 +338,12 @@ fn purge_command_covers_commit_messages_and_multiline_private_keys() {
         .edit_tree(gix::ObjectId::empty_tree(gix::hash::Kind::Sha1))
         .unwrap();
     let b1 = fx.repo.write_blob(file_body.as_bytes()).unwrap().detach();
-    let b2 = fx.repo.write_blob(pem.as_bytes()).unwrap().detach();
+    let b2 = fx.repo.write_blob(bundle_pem.as_bytes()).unwrap().detach();
     editor
         .upsert("deploy.sh", gix::objs::tree::EntryKind::Blob, b1)
         .unwrap();
     editor
-        .upsert("keys/id_rsa", gix::objs::tree::EntryKind::Blob, b2)
+        .upsert("keys/bundle.pem", gix::objs::tree::EntryKind::Blob, b2)
         .unwrap();
     let tree = editor.write().unwrap().detach();
     let time = format!("{T0} +0000");
@@ -359,28 +369,84 @@ fn purge_command_covers_commit_messages_and_multiline_private_keys() {
     let gh_purge = gh["remediation"]["purge_command"].as_str().unwrap();
     assert!(gh_purge.contains("--replace-text ../swordfish-replace.txt"));
     assert!(gh_purge.contains("--replace-message ../swordfish-replace.txt"));
+    assert!(gh_purge.contains("rm ../swordfish-replace.txt"));
     assert!(!gh_purge.contains("printf"));
 
     let pk = finding(&report, "private-key");
     let pk_purge = pk["remediation"]["purge_command"].as_str().unwrap();
     assert!(pk_purge.contains("--replace-text ../swordfish-replace.txt"));
     assert!(pk_purge.contains("--replace-message ../swordfish-replace.txt"));
-    assert!(pk_purge.contains("regex:(?s)-----BEGIN"));
+    assert!(pk_purge.contains("rm ../swordfish-replace.txt"));
+    assert!(pk_purge.contains("(?:(?!-----END).)*?<UNIQUE_LINE>(?:(?!-----END).)*?"));
+    assert!(pk_purge.contains(r"escape every + as \+"));
     assert!(!pk_purge.contains("printf"));
 
-    // Verify the exact suggested multi-line regex removes only the targeted PEM key
-    let re = regex::Regex::new(
-        r"(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----.*?MIIEowIBAAKCAQEA0Z3VS5JJ.*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----",
-    )
-    .unwrap();
-    let other_pem = format!(
-        "-----BEGIN EC {k}-----\nOTHER_KEY_BODY_STAY_INTACT\n-----END EC {k}-----\n",
-        k = "PRIVATE KEY"
-    );
-    let combined = format!("{pem}\n{other_pem}");
-    let cleaned = re.replace_all(&combined, "***REMOVED***");
-    assert!(!cleaned.contains("MIIEowIBAAKCAQEA0Z3VS5JJ"));
-    assert!(cleaned.contains("OTHER_KEY_BODY_STAY_INTACT"));
+    // Extract the exact `regex:...==>***REMOVED***` rule from the emitted purge command
+    // and escape `+` as `\+` per the instructions.
+    let rule_start = pk_purge.find("regex:").expect("missing regex: rule");
+    let rule_end = pk_purge[rule_start..]
+        .find("==>***REMOVED***")
+        .expect("missing ==>***REMOVED***")
+        + "==>***REMOVED***".len();
+    let escaped_target_line = target_line.replace('+', r"\+");
+    let pk_rule =
+        pk_purge[rule_start..rule_start + rule_end].replace("<UNIQUE_LINE>", &escaped_target_line);
+    let py_pattern = pk_rule
+        .strip_prefix("regex:")
+        .unwrap()
+        .strip_suffix("==>***REMOVED***")
+        .unwrap();
+
+    // Verify with Python's `re` engine (same engine git-filter-repo uses) that only the
+    // middle target key (containing `+`) is removed while keys and config before & after survive.
+    let python_bin = ["python3", "python"].into_iter().find(|bin| {
+        std::process::Command::new(bin)
+            .arg("--version")
+            .output()
+            .is_ok_and(|o| o.status.success())
+    });
+    if let Some(py) = python_bin {
+        let mut child = std::process::Command::new(py)
+            .args([
+                "-c",
+                "import re, sys; pat = sys.argv[1]; data = sys.stdin.read(); sys.stdout.write(re.sub(pat, '***REMOVED***', data))",
+                py_pattern,
+            ])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        use std::io::Write;
+        child
+            .stdin
+            .as_mut()
+            .unwrap()
+            .write_all(bundle_pem.as_bytes())
+            .unwrap();
+        let py_out = child.wait_with_output().unwrap();
+        assert!(py_out.status.success(), "python re check failed");
+        let cleaned = String::from_utf8_lossy(&py_out.stdout);
+        assert!(
+            !cleaned.contains(target_line),
+            "target key with `+` was not removed by suggested regex"
+        );
+        assert!(
+            cleaned.contains("BEFORE_UNRELATED_KEY_STAY_INTACT_0123456789abcdef"),
+            "unrelated key before target was eaten"
+        );
+        assert!(
+            cleaned.contains("config_before_target = keep_me"),
+            "config line before target was eaten"
+        );
+        assert!(
+            cleaned.contains("config_after_target = keep_me_too"),
+            "config line after target was eaten"
+        );
+        assert!(
+            cleaned.contains("AFTER_UNRELATED_KEY_STAY_INTACT_fedcba9876543210"),
+            "unrelated key after target was eaten"
+        );
+    }
 
     // If `git-filter-repo` is installed on PATH, execute the exact purge end-to-end and verify `git log`
     if std::process::Command::new("git-filter-repo")
@@ -389,10 +455,7 @@ fn purge_command_covers_commit_messages_and_multiline_private_keys() {
         .is_ok_and(|o| o.status.success())
     {
         let expr_file = fx.path().parent().unwrap().join("swordfish-replace.txt");
-        let rules_txt = format!(
-            "literal:{tok}==>***REMOVED***\n\
-             regex:(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----.*?MIIEowIBAAKCAQEA0Z3VS5JJ.*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----==>***REMOVED***\n"
-        );
+        let rules_txt = format!("literal:{tok}==>***REMOVED***\n{pk_rule}\n");
         std::fs::write(&expr_file, rules_txt).unwrap();
         let status = std::process::Command::new("git")
             .current_dir(fx.path())
@@ -417,8 +480,24 @@ fn purge_command_covers_commit_messages_and_multiline_private_keys() {
         let log_str = String::from_utf8_lossy(&log_out.stdout);
         assert!(!log_str.contains(&tok), "secret survived in git log/patch");
         assert!(
-            !log_str.contains("MIIEowIBAAKCAQEA0Z3VS5JJ"),
-            "private key survived in git log/patch"
+            !log_str.contains(target_line),
+            "target private key with `+` survived in git log/patch"
+        );
+        assert!(
+            log_str.contains("BEFORE_UNRELATED_KEY_STAY_INTACT_0123456789abcdef"),
+            "unrelated key before target was deleted from git history"
+        );
+        assert!(
+            log_str.contains("config_before_target = keep_me"),
+            "config line before target was deleted from git history"
+        );
+        assert!(
+            log_str.contains("config_after_target = keep_me_too"),
+            "config line after target was deleted from git history"
+        );
+        assert!(
+            log_str.contains("AFTER_UNRELATED_KEY_STAY_INTACT_fedcba9876543210"),
+            "unrelated key after target was deleted from git history"
         );
     }
 }

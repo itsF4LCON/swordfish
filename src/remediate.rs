@@ -276,12 +276,12 @@ fn build_purge_command(rule_id: &str, status: Status, locations: &[Location]) ->
     }
     if rule_id == "private-key" {
         return Some(
-            "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with one line: regex:(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----.*?<UNIQUE_LINE_FROM_KEY>.*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----==>***REMOVED***"
+            "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt && rm ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with one line (escape every + as \\+ or pick a line without +): regex:(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----(?:(?!-----END).)*?<UNIQUE_LINE>(?:(?!-----END).)*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----==>***REMOVED*** (delete ../swordfish-replace.txt afterwards even if filter-repo fails)"
                 .to_string(),
         );
     }
     Some(
-        "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with: literal:<SECRET_VALUE>==>***REMOVED***"
+        "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt && rm ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with: literal:<SECRET_VALUE>==>***REMOVED*** (delete ../swordfish-replace.txt afterwards even if filter-repo fails)"
             .to_string(),
     )
 }
@@ -327,7 +327,7 @@ mod tests {
         assert!(rem.blast_radius.contains("1 fork ref"));
         assert_eq!(
             rem.purge_command.as_deref(),
-            Some("git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with: literal:<SECRET_VALUE>==>***REMOVED***")
+            Some("git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt && rm ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with: literal:<SECRET_VALUE>==>***REMOVED*** (delete ../swordfish-replace.txt afterwards even if filter-repo fails)")
         );
 
         let pem = build_remediation(
@@ -345,7 +345,9 @@ mod tests {
         let pem_cmd = pem.purge_command.as_deref().unwrap();
         assert!(pem_cmd.contains("--replace-text ../swordfish-replace.txt"));
         assert!(pem_cmd.contains("--replace-message ../swordfish-replace.txt"));
-        assert!(pem_cmd.contains("regex:(?s)-----BEGIN"));
+        assert!(pem_cmd.contains("rm ../swordfish-replace.txt"));
+        assert!(pem_cmd.contains("(?:(?!-----END).)*?<UNIQUE_LINE>(?:(?!-----END).)*?"));
+        assert!(pem_cmd.contains(r"escape every + as \+"));
         assert!(!pem_cmd.contains("printf"));
     }
 }

@@ -125,7 +125,7 @@ annotates removal commits with `"Rotate this key"`.
   commits, 31k blobs) in **651 ms**.
 - **Accuracy (synthetic corpus):** On our author-built **synthetic** 6-seed
   benchmark (`bench/accuracy/`, measured with a local `--release` build of
-  `v1.5.2`), swordfish achieves **98.9% in-scope / 99.1% reachable recall** on
+  `v1.5.3`), swordfish achieves **98.9% in-scope / 99.1% reachable recall** on
   the default seed (`100.0%` on seed 1), **100.0% precision** across all 6 seeds
   (`0/342` decoys), and **100.0% leak timeline accuracy**. Across **15 external
   OSS repositories** (71k commits, 179k blobs), it completed in **4.7 s** with
