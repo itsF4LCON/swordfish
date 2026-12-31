@@ -5,6 +5,7 @@ description = "Published example credentials"
 regexes = [
   '''^AKIAIOSFODNN7EXAMPLE$''',
   '''^wJalrXUtnFEMI/K7MDENG/bPxRfiCYEXAMPLEKEY$''',
+  '''^IQoJb3JpZ2luX2VjEOz/{10,}wEXAMPLE''',
   '''^eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9\.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ\.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c$''',
 ]
 
@@ -72,9 +73,9 @@ keywords = ["-----begin"]
 [[rules]]
 id = "private-key-der"
 description = "Base64-encoded DER/OpenSSH private key without PEM headers"
-regex = '''\b((?:MIIE[op][AQgw]IBAAKCAQEA|MIIC[XwQ]IBAAKBgQ|MIIEv[AQg]IBADANBgkqhkiG9w0BAQEFAASCBK|MIIEugIBADANBgkqhkiG9w0BAQEFAASCBK|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQ|MHcCAQEE|b3BlbnNzaC1rZXktdjE)[A-Za-z0-9+/]{64,}={0,2})\b'''
+regex = '''\b((?:MIIE[op][AQgw]IBAAKCAQEA|MIIC[XwQ]IBAAKBgQ|MIIEv[AQg]IBADANBgkqhkiG9w0BAQEFAASCBK|MIIEugIBADANBgkqhkiG9w0BAQEFAASCBK|MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQ|MHcCAQEE|b3BlbnNzaC1rZXktdjE)[A-Za-z0-9+/]{64,}={0,2})(?:[^A-Za-z0-9+/=]|$)'''
 entropy = 4.0
-keywords = ["miie", "miic", "mighagea", "mhccaqee", "b3blbnzzac1rzxktdje"]
+keywords = ["miie", "miic", "mighagea", "mhccaqee", "b3blbnnzac1rzxktdje"]
 
 [[rules]]
 id = "jwk-private-key"
@@ -259,7 +260,7 @@ keywords = ["dp.pt.", "dp.st.", "dp.sa.", "dp.scim.", "dp.audit.", "dp.ct."]
 [[rules]]
 id = "onepassword-service-token"
 description = "1Password service account token"
-regex = '''\b(ops_eyJ[A-Za-z0-9+/=_-]{100,})\b'''
+regex = '''\b(ops_eyJ[A-Za-z0-9+/=_-]{100,})(?:[^A-Za-z0-9+/=_-]|$)'''
 entropy = 3.5
 keywords = ["ops_eyj"]
 
@@ -329,14 +330,14 @@ keywords = ["-us"]
 [[rules]]
 id = "sentry-auth-token"
 description = "Sentry user or organization auth token"
-regex = '''\b(sntry[su]_[A-Za-z0-9_+/=]{40,120})\b'''
+regex = '''\b(sntry[su]_[A-Za-z0-9_+/=]{40,120})(?:[^A-Za-z0-9_+/=]|$)'''
 entropy = 3.5
 keywords = ["sntrys_", "sntryu_"]
 
 [[rules]]
 id = "grafana-token"
 description = "Grafana service account or cloud API token"
-regex = '''\b(gl(?:sa|c)_[A-Za-z0-9_+/=-]{32,120})\b'''
+regex = '''\b(gl(?:sa|c)_[A-Za-z0-9_+/=-]{32,120})(?:[^A-Za-z0-9_+/=-]|$)'''
 entropy = 3.0
 keywords = ["glsa_", "glc_"]
 
@@ -392,7 +393,7 @@ keywords = ["pul-"]
 [[rules]]
 id = "atlassian-api-token"
 description = "Atlassian API token"
-regex = '''\b(ATATT3xFfGF0[A-Za-z0-9_=-]{40,200})\b'''
+regex = '''\b(ATATT3xFfGF0[A-Za-z0-9_=-]{40,200})(?:[^A-Za-z0-9_=-]|$)'''
 entropy = 3.5
 keywords = ["atatt3xffgf0"]
 
@@ -441,21 +442,21 @@ keywords = ["&sig="]
 [[rules]]
 id = "azure-ad-client-secret"
 description = "Azure AD / Entra ID client secret"
-regex = '''\b([A-Za-z0-9_~.-]{3}8Q~[A-Za-z0-9_~.-]{31,34})\b'''
+regex = '''(?:^|[^A-Za-z0-9_~.-])([A-Za-z0-9_~.-]{3}8Q~[A-Za-z0-9_~.-]{31,34})(?:[^A-Za-z0-9_~.-]|$)'''
 entropy = 3.5
 keywords = ["8q~"]
 
 [[rules]]
 id = "gcp-oauth-token"
 description = "Google Cloud OAuth 2.0 access token"
-regex = '''\b(ya29\.[0-9A-Za-z_\-]{50,})\b'''
+regex = '''\b(ya29\.[0-9A-Za-z_\-]{50,})(?:[^0-9A-Za-z_\-]|$)'''
 entropy = 3.5
 keywords = ["ya29."]
 
 [[rules]]
 id = "firebase-fcm-key"
 description = "Firebase Cloud Messaging (FCM) server key"
-regex = '''\b(AAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140})\b'''
+regex = '''\b(AAAA[A-Za-z0-9_-]{7}:[A-Za-z0-9_-]{140})(?:[^A-Za-z0-9_-]|$)'''
 entropy = 3.5
 keywords = ["aaaa"]
 
@@ -609,21 +610,21 @@ keywords = ["sk_"]
 [[rules]]
 id = "ntlm-auth-token"
 description = "Base64-encoded NTLM authentication challenge/response blob"
-regex = '''\b(TlRMTVNTUAA[CD][A-Za-z0-9+/]{24,}={0,2})\b'''
+regex = '''\b(TlRMTVNTUAA[CD][A-Za-z0-9+/]{24,}={0,2})(?:[^A-Za-z0-9+/=]|$)'''
 keywords = ["tlrmtvntuaa"]
 
 [[rules]]
 id = "http-basic-auth"
 description = "Hardcoded HTTP Basic Authorization credential"
 regex = '''(?-u)\bBasic[ \t]+([A-Za-z0-9+/]{8,512}={0,2})(?:['"`\s;,)\]}]|$)'''
-keywords = ["basic "]
+keywords = ["basic ", "basic\t"]
 
 [[rules]]
 id = "http-bearer-auth"
 description = "Hardcoded HTTP Bearer Authorization token"
 regex = '''(?i-u)(?:(?:proxy-)?authorization['"`]?[ \t]{0,16}(?::|=>|=|,)[ \t]{0,16}['"`]?|\bauth[ \t]*=[ \t]*)Bearer[ \t]+([A-Za-z0-9\-_.~+/=]{12,512})(?:['"`\s;,)\]}%]|$)'''
 entropy = 3.0
-keywords = ["bearer "]
+keywords = ["bearer ", "bearer\t"]
 
 [[rules.allowlists]]
 description = "Template variables and obvious placeholders"
@@ -724,7 +725,7 @@ id = "sql-cli-password"
 description = "Hardcoded password in SQL statement, CLI flag, or setter call"
 regex = '''(?i-u)(?:(?:IDENTIFIED[ \t]+BY|(?:CREATE|ALTER)[ \t]+(?:USER|ROLE)[ \t]+['"`]?[A-Za-z0-9_.-]+['"`]?(?:[ \t]+[A-Za-z0-9_]+){0,4}[ \t]+PASSWORD)[ \t]+['"]([^'"\r\n]{4,128})['"]|(?:--password(?:=|[ \t]+)|-pass(?:in|out)[ \t]+pass:)['"]?([^\s'"`\\;,)]{4,128})['"]?|CURLOPT_(?:PROXY)?PASSWORD[ \t]*,[ \t]*['"]([^'"\r\n]{4,128})['"]|\.(?:set|with)(?:Password|Passwd|ApiKey|SecretKey|ClientSecret|AccessToken)\([ \t]*['"]([^'"\r\n]{5,128})['"][ \t]*\))'''
 entropy = 1.8
-keywords = ["identified by", "password", "passin", "passout", "setpassword", "setpasswd", "setapikey", "setsecretkey", "setclientsecret", "setaccesstoken", "withpassword", "withapikey"]
+keywords = ["identified by", "identified\tby", "password", "passin", "passout", "setpassword", "setpasswd", "setapikey", "setsecretkey", "setclientsecret", "setaccesstoken", "withpassword", "withpasswd", "withapikey", "withsecretkey", "withclientsecret", "withaccesstoken"]
 
 [[rules.allowlists]]
 description = "Template variables, flags, and obvious placeholders"
@@ -737,9 +738,11 @@ regexes = [
   '''^<[^>]+>$''',
   '''^--?[a-zA-Z]''',
   '''^\*+$''',
+  '''^[A-Z][A-Z0-9_]+$''',
+  '''^/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+$''',
   '''(?i)^(?:test|fake|dummy|my|some|demo|default)[_-]?(?:silly[_-]?)?pass(?:wd|word)?[0-9]?$''',
   '''(?i)^(?:my|test|fake|dummy|some)[_-]?pwd[0-9]?$''',
-  '''(?i)^password[0-9]?$''',
+  '''(?i)^(?:pass(?:wd|word)?|pwd)[0-9]?$''',
   '''(?i)^(?:stdin|prompt|none|null|true|false)$''',
 ]
 stopwords = ["example", "sample", "placeholder", "changeme", "your_", "dummy", "redacted", "xxxx", "${", "<", "{{"]
@@ -747,7 +750,7 @@ stopwords = ["example", "sample", "placeholder", "changeme", "your_", "dummy", "
 [[rules]]
 id = "generic-password"
 description = "Hardcoded password assignment"
-regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:pass(?:wd|word)?|pwd)[a-z0-9_-]{0,12})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{6,128})['"`]|([0-9A-Za-z\-_.=+/!@#$%^&*~()]{5,127}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s;,)\]&]|\\[nr]|$))'''
+regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:pass(?:wd|word)?|pwd)[a-z0-9_-]{0,12})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{6,128})['"`]|([0-9A-Za-z\-_.+/!@#$%^&*~()][0-9A-Za-z\-_.=+/!@#$%^&*~()]{4,126}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s;,)\]&]|\\[nr]|$))'''
 entropy = 2.2
 keywords = ["pass", "pwd"]
 
@@ -765,10 +768,10 @@ regexes = [
   '''^\(\([A-Za-z0-9_.-]+\)?\)?$''',
   '''^--[a-z][a-z0-9_-]*''',
   '''^@[A-Za-z_][A-Za-z0-9_.]*$''',
-  '''^[A-Za-z_][A-Za-z0-9_.]*!?\(''',
+  '''^[A-Za-z_][A-Za-z0-9_.]*!{0,2}(?:\.[A-Za-z_][A-Za-z0-9_.]*)*\(''',
   '''^\([A-Za-z_][A-Za-z0-9_.]*(?:[\.,(\)]|\)?$)''',
   '''^[A-Za-z_.\-]+\)+$''',
-  '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,38})*\.(?:[A-Za-z_]{2,38}|[A-Z][A-Z0-9_]{2,48})$''',
+  '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}!{0,2}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,38}!{0,2})*\.(?:[A-Za-z_]{2,38}|[A-Z][A-Z0-9_]{2,48})$''',
   '''^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$''',
   '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.|forms\.|models\.|django\.)''',
   '''^/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+$''',
@@ -782,7 +785,7 @@ regexes = [
   '''^[a-z]{2,}(?:[A-Z][a-z]+)+$''',
   '''(?i)^(?:test|fake|dummy|option|my|some|demo|default)[_-]?(?:silly[_-]?)?pass(?:wd|word)?[0-9a-z_]{0,4}$''',
   '''(?i)^(?:my|test|fake|dummy|some)[_-]?pwd[0-9]?$''',
-  '''(?i)^password[0-9]?$''',
+  '''(?i)^(?:pass(?:wd|word)?|pwd)[0-9]?$''',
   '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
   '''^pk_(?:test|live|prod)_''',
   '''^\*+$''',
@@ -808,7 +811,7 @@ regexes = [
 [[rules]]
 id = "generic-api-key"
 description = "Generic high-entropy secret assignment"
-regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:access|auth|api|credential|creds|key|secret|token)[a-z0-9_-]{0,16})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{10,200})['"`]|([0-9A-Za-z\-_.=+/!@#$%^&*~()]{9,199}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s;,)\]&]|\\[nr]|$))'''
+regex = '''(?i-u)(?:^|[\s"'`({\[,.?&])(?:[a-z0-9_-]{0,32}(?:access|auth|api|credential|creds|key|secret|token)[a-z0-9_-]{0,16})['"`]?\]?[ \t]{0,32}(?:=>|:{1,2}=|\+=|=|:)[ \t]{0,32}(?:['"`]([0-9A-Za-z\-_.=+/!@#$%^&*~()]{10,200})['"`]|([0-9A-Za-z\-_.+/!@#$%^&*~()][0-9A-Za-z\-_.=+/!@#$%^&*~()]{8,198}[0-9A-Za-z\-_.=+/!@#$%^&*~])(?:[\s;,)\]&]|\\[nr]|$))'''
 entropy = 3.15
 keywords = ["access", "auth", "api", "credential", "creds", "key", "secret", "token"]
 
@@ -826,10 +829,10 @@ regexes = [
   '''^[a-z]{2,}(?:_[a-z]{2,})+[0-9]{1,2}$''',
   '''^[A-Za-z]+/[A-Za-z]+$''',
   '''^[A-Za-z_.\-]+\)+$''',
-  '''^[A-Za-z_][A-Za-z0-9_.]*!?\(''',
+  '''^[A-Za-z_][A-Za-z0-9_.]*!{0,2}(?:\.[A-Za-z_][A-Za-z0-9_.]*)*\(''',
   '''^\([A-Za-z_][A-Za-z0-9_.]*(?:[\.,(\)]|\)?$)''',
   '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
-  '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,38})*\.(?:[A-Za-z_]{2,38}|[A-Z][A-Z0-9_]{2,48})$''',
+  '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}!{0,2}(?:\.[A-Za-z_][A-Za-z0-9_-]{0,38}!{0,2})*\.(?:[A-Za-z_]{2,38}|[A-Z][A-Z0-9_]{2,48})$''',
   '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.|forms\.|models\.)''',
   '''^[A-Z][A-Z0-9_]+(?:_[a-z]+_[A-Z0-9_]+)*$''',
   '''^[a-z][a-z0-9]*-[a-z]+(?:-[a-z0-9]+)+$''',

@@ -165,8 +165,10 @@ fn verify_paired_aws(
     rules: &RuleSet,
     sts_base: &str,
 ) {
-    let mut pairs: Vec<(usize, usize)> = Vec::new();
-    let mut used_secrets: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    // Collect all candidate (line_distance, akid_idx, secret_idx) pairs sharing a file path
+    // and match globally by closest line distance so arbitrary finding order cannot cause an
+    // unpaired key to steal a closer key's secret.
+    let mut candidates: Vec<(u32, usize, usize)> = Vec::new();
     for (i, akid) in findings.iter().enumerate() {
         if rules.rules[akid.rule].id != "aws-access-key-id" {
             continue;
@@ -176,11 +178,11 @@ fn verify_paired_aws(
             .iter()
             .filter_map(|l| l.path.as_deref().map(|p| (p, l.line)))
             .collect();
-        let mut best: Option<(u32, usize)> = None;
         for (j, sec) in findings.iter().enumerate() {
-            if used_secrets.contains(&j) || rules.rules[sec.rule].id != "aws-secret-access-key" {
+            if rules.rules[sec.rule].id != "aws-secret-access-key" {
                 continue;
             }
+            let mut min_dist: Option<u32> = None;
             for loc in &sec.locations {
                 let Some(p) = loc.path.as_deref() else {
                     continue;
@@ -188,17 +190,29 @@ fn verify_paired_aws(
                 for &(ap, al) in &akid_locs {
                     if ap == p {
                         let dist = al.abs_diff(loc.line);
-                        if best.is_none_or(|(bd, _)| dist < bd) {
-                            best = Some((dist, j));
+                        if min_dist.is_none_or(|d| dist < d) {
+                            min_dist = Some(dist);
                         }
                     }
                 }
             }
+            if let Some(dist) = min_dist {
+                candidates.push((dist, i, j));
+            }
         }
-        if let Some((_, j)) = best {
-            used_secrets.insert(j);
-            pairs.push((i, j));
+    }
+    candidates.sort_unstable();
+
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut used_akids: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut used_secrets: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for (_, i, j) in candidates {
+        if used_akids.contains(&i) || used_secrets.contains(&j) {
+            continue;
         }
+        used_akids.insert(i);
+        used_secrets.insert(j);
+        pairs.push((i, j));
     }
 
     for (i, j) in pairs {

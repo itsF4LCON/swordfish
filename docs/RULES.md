@@ -50,7 +50,7 @@ paths = ['''^docs/''']
 | `id` | Yes | string | Unique rule identifier (non-empty). Reusing a built-in `id` overrides that rule. |
 | `description` | No | string | Human-readable summary shown in JSON and HTML reports. |
 | `regex` | Yes | string | Rust `regex` pattern (linear-time, RE2-compatible; no backreferences or lookaround). |
-| `secretGroup` | No | integer | Capture group index holding the secret value. Defaults to group `1` if the regex has capture groups, else group `0` (whole match). |
+| `secretGroup` | No | integer | Capture group index holding the secret value. Defaults to the first participating capture group (`1..`), else group `0` (whole match). |
 | `entropy` | No | float | Minimum Shannon entropy (bits/byte). Candidate must satisfy `entropy(secret) > threshold`. |
 | `keywords` | No | string[] | Case-insensitive Aho-Corasick prefilter tokens. If non-empty, the regex only runs on blobs containing at least one keyword. |
 | `path` | No | string | Regex restricting which file paths the rule applies to. (Orphan blobs have no path, so path-restricted rules do not match orphan blobs.) |

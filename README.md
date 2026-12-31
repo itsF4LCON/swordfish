@@ -143,13 +143,13 @@ annotates removal commits with `"Rotate this key"`.
 - **Third-party labeled head-to-head (Samsung CredData, 50 repos / 1,995 files):**
   Evaluated across 50 pinned open-source repositories (25 dev + 25 **unseen
   held-out**, 2,879 labeled true secrets, 8,067 labeled false positives) in
-  offline default mode. **swordfish 1.7.0** (local `--release` build) ranks
-  **#1 on Overall Recall (`46.5%`), High-Signal Recall (`59.8%`), Labeled F1
-  (`0.606`), Strict F1 (`0.573`), and Speed (`0.38 s` — 4.3× faster than
-  Betterleaks, 10.3× faster than Gitleaks)**, with **`87.0%` labeled / `74.4%`
-  strict precision** (`201` labeled FPs vs Betterleaks's `715`). On the
+  offline default mode. **swordfish 1.7.1** (local `--release` build) ranks
+  **#1 on Overall Recall (`46.4%`), High-Signal Recall (`59.5%`), Labeled F1
+  (`0.606`), Strict F1 (`0.574`), and Speed (`0.38 s` — 4.3× faster than
+  Betterleaks, 10.3× faster than Gitleaks)**, with **`87.5%` labeled / `75.2%`
+  strict precision** (`190` labeled FPs vs Betterleaks's `715`). On the
   **unseen held-out split** (never inspected during tuning), swordfish scores
-  `44.7%` recall, `83.5%` labeled / `65.7%` strict precision, and `0.532`
+  `44.7%` recall, `84.3%` labeled / `66.3%` strict precision, and `0.534`
   strict F1 — ahead of **Betterleaks 2.0.3** (`40.7%` recall, `50.1%` strict
   precision, `0.449` strict F1) and **Gitleaks 8.30.1** (`14.9%` recall,
   `84.6%` strict precision, `0.253` strict F1). **Kingfisher 2.25.0** (`91.0%`
@@ -166,7 +166,7 @@ annotates removal commits with `"Rotate this key"`.
   **1.66 s** and `cli/cli` (14k commits, 31k blobs) in **651 ms**.
 - **Timeline & git edge-case accuracy (synthetic corpus):** On our author-built
   **synthetic** 6-seed git-history benchmark (`bench/accuracy/`, measured with
-  a local `--release` build of `v1.7.0`), swordfish achieves **100.0% leak
+  a local `--release` build of `v1.7.1`), swordfish achieves **100.0% leak
   timeline accuracy** (exact intro/removal commits, evil merges, reflogs,
   dangling objects), **98.9% in-scope / 99.1% reachable recall** on the default
   seed (`100.0%` / `1.000` F1 on seed 1, `97.2%`–`100.0%` across seeds), and

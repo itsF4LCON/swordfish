@@ -563,3 +563,37 @@ fn trace_sarif_rejects_path_traversal_outside_repo_workdir() {
     );
     assert_eq!(parsed.skipped_untraceable, 2);
 }
+
+#[cfg(unix)]
+#[test]
+fn dir_mode_skips_symlinks_and_symlink_loops() {
+    use std::os::unix::fs::symlink;
+
+    let parent = tempfile::tempdir().unwrap();
+    let outside = parent.path().join("outside.env");
+    std::fs::write(&outside, format!("GITHUB_TOKEN={}\n", github_token())).unwrap();
+
+    let scan_dir = parent.path().join("tree");
+    std::fs::create_dir_all(&scan_dir).unwrap();
+    let real_secret = stripe_key();
+    std::fs::write(
+        scan_dir.join("real.env"),
+        format!("STRIPE_KEY={real_secret}\n"),
+    )
+    .unwrap();
+    // Symlink escaping outside + directory symlink loop pointing back to root
+    symlink(&outside, scan_dir.join("escape.env")).unwrap();
+    symlink(&scan_dir, scan_dir.join("loop")).unwrap();
+
+    let res = swordfish_git::scan_directory(swordfish_git::ScanOptions {
+        path: scan_dir,
+        rules: swordfish_git::RuleSet::builtin(),
+        max_blob_size: 1024 * 1024,
+        now: T0,
+        refs_only: false,
+    })
+    .unwrap();
+
+    assert_eq!(res.findings.len(), 1, "only real.env should be scanned");
+    assert_eq!(res.findings[0].secret, real_secret.as_bytes());
+}

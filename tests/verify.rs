@@ -211,3 +211,110 @@ fn paired_aws_keys_verify_via_sts_sigv4() {
     }
     assert_eq!(seen.lock().unwrap().len(), 1);
 }
+
+#[test]
+fn multi_pair_aws_keys_pair_by_closest_line_not_fingerprint_order() {
+    let fx = Fixture::new();
+    // Unpaired key on line 1; paired key+secret on lines 10-11.
+    // Ensure unpaired key on line 1 never steals line 11's secret even if its fingerprint sorts first.
+    let akid_a = format!("{}{}", "AKIA", "Z7Q3VXN2LMP4RT6Y");
+    let akid_b = format!("{}{}", "AKIA", "MBP4Q7R2S5T6V3W7");
+    let sec_b = format!("{}{}", "9aB3cD5eF7gH9iJ1kL3m", "N5oP7qR9sT1uV3wX5yZ7");
+    let (unpaired_akid, paired_akid) = if swordfish_git::redact::fingerprint(akid_a.as_bytes())
+        < swordfish_git::redact::fingerprint(akid_b.as_bytes())
+    {
+        (akid_a, akid_b)
+    } else {
+        (akid_b, akid_a)
+    };
+    let content = format!(
+        "OLD_AWS_ACCESS_KEY_ID={unpaired_akid}\n# line 2\n# line 3\n# line 4\n# line 5\n# line 6\n# line 7\n# line 8\n# line 9\nAWS_ACCESS_KEY_ID={paired_akid}\nAWS_SECRET_ACCESS_KEY={sec_b}\n"
+    );
+    fx.commit("HEAD", &[], &[(".env", content.as_bytes())], T0, "Alice");
+    let mut result = fx.scan(T0 + DAY);
+    assert_eq!(result.findings.len(), 3);
+
+    let xml = "<GetCallerIdentityResponse><GetCallerIdentityResult><Account>999988887777</Account><Arn>arn:aws:iam::999988887777:user/ci</Arn></GetCallerIdentityResult></GetCallerIdentityResponse>";
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seen_auth = Arc::new(Mutex::new(Vec::new()));
+    let seen_clone = Arc::clone(&seen_auth);
+    thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 4096];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]).into_owned();
+            seen_clone.lock().unwrap().push(req);
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/xml\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{xml}",
+                xml.len()
+            );
+            let _ = stream.write_all(resp.as_bytes());
+            let _ = stream.flush();
+        }
+    });
+
+    let scope_dir = tempfile::tempdir().unwrap();
+    let scope_path = scope_dir.path().join("scope.toml");
+    let repo_id = result.repository.display().to_string();
+    std::fs::write(
+        &scope_path,
+        format!(
+            "allowed_repos = [{}]\n",
+            serde_json::to_string(&repo_id).unwrap()
+        ),
+    )
+    .unwrap();
+
+    let endpoints = VerifyEndpoints {
+        aws_sts_api: format!("http://{addr}"),
+        ..VerifyEndpoints::default()
+    };
+    let authorized = verify_findings(
+        &mut result.findings,
+        &result.rules,
+        &[repo_id],
+        &scope_path,
+        &endpoints,
+    )
+    .unwrap();
+    assert!(authorized);
+
+    let paired_f = result
+        .findings
+        .iter()
+        .find(|f| f.secret == paired_akid.as_bytes())
+        .unwrap();
+    let unpaired_f = result
+        .findings
+        .iter()
+        .find(|f| f.secret == unpaired_akid.as_bytes())
+        .unwrap();
+    let secret_f = result
+        .findings
+        .iter()
+        .find(|f| f.secret == sec_b.as_bytes())
+        .unwrap();
+
+    assert_eq!(
+        paired_f.verification.as_ref().unwrap().status,
+        VerificationStatus::Active,
+        "closest-line AKID must pair with line 11 secret"
+    );
+    assert_eq!(
+        secret_f.verification.as_ref().unwrap().status,
+        VerificationStatus::Active
+    );
+    assert_eq!(
+        unpaired_f.verification.as_ref().unwrap().status,
+        VerificationStatus::Unsupported,
+        "distant unpaired AKID must not steal another key's secret"
+    );
+    let reqs = seen_auth.lock().unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert!(
+        reqs[0].contains(&format!("Credential={paired_akid}/")),
+        "STS SigV4 request must sign with the closest-line AKID, got: {}",
+        reqs[0]
+    );
+}

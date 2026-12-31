@@ -238,8 +238,32 @@ impl Detector {
             if !candidate[idx] {
                 continue;
             }
-            for caps in rule.regex.captures_iter(data) {
+            let mut pos = 0usize;
+            while pos <= data.len() {
+                let Some(caps) = rule.regex.captures_at(data, pos) else {
+                    break;
+                };
                 let whole = caps.get(0).expect("group 0 always matches");
+                let next_pos = if whole.end() > whole.start() {
+                    whole.end()
+                } else {
+                    whole.end() + 1
+                };
+                if rule.id == "private-key" {
+                    // If an unclosed `-----BEGIN` marker caused the lazy regex to swallow a
+                    // subsequent real `-----BEGIN ... -----END` block, restart right at that
+                    // interior `-----BEGIN` instead of skipping past `-----END`.
+                    let mbytes = whole.as_bytes();
+                    if let Some(rel) = mbytes
+                        .get(10..)
+                        .and_then(|rest| rest.windows(10).position(|w| w == b"-----BEGIN"))
+                    {
+                        pos = whole.start() + 10 + rel;
+                        continue;
+                    }
+                }
+                pos = next_pos;
+
                 let secret = match rule.secret_group {
                     Some(g) => caps.get(g),
                     None => (1..caps.len()).find_map(|g| caps.get(g)).or(Some(whole)),
@@ -248,29 +272,57 @@ impl Detector {
                 if secret.is_empty() {
                     continue;
                 }
-                let span = secret.range();
+                let mut span = secret.range();
+                let whole_bytes = whole.as_bytes();
+                let val_offset = span.start.saturating_sub(whole.start());
+                let is_quoted = val_offset > 0
+                    && matches!(
+                        whole_bytes.get(val_offset - 1).copied(),
+                        Some(b'\'' | b'"' | b'`')
+                    );
+                if !is_quoted && matches!(rule.id.as_str(), "generic-api-key" | "generic-password")
+                {
+                    let raw_val = &data[span.clone()];
+                    // In URL query strings (`?key=val&...` or `&key=val&...`), `&` terminates
+                    // the unquoted parameter value rather than belonging to the secret.
+                    if matches!(whole_bytes.first(), Some(b'?' | b'&')) {
+                        if let Some(amp) = raw_val.iter().position(|&b| b == b'&') {
+                            span.end = span.start + amp;
+                        }
+                    }
+                    // In chained calls (`with(token: var).method(...)`), `).` terminates the
+                    // unquoted argument rather than extending across the closing parenthesis.
+                    let cur_val = &data[span.clone()];
+                    if let Some(close) = cur_val.windows(2).position(|w| w == b").") {
+                        span.end = span.start + close;
+                    }
+                    let min_len = if rule.id == "generic-api-key" { 10 } else { 6 };
+                    if span.len() < min_len {
+                        continue;
+                    }
+                }
                 if taken
                     .iter()
                     .any(|t| t.start < span.end && span.start < t.end)
                 {
                     continue;
                 }
-                let value = secret.as_bytes();
+                let value = &data[span.clone()];
                 if let Some(min) = rule.entropy {
                     if shannon(value) <= min {
                         continue;
                     }
                 }
-                let whole_bytes = whole.as_bytes();
                 match rule.id.as_str() {
                     "private-key" if !is_valid_pem_private_key(value) => continue,
                     "http-basic-auth" if !is_valid_http_basic_auth(value) => continue,
                     "generic-api-key" | "generic-password"
-                        if is_generic_false_positive(
-                            value,
-                            whole_bytes,
-                            span.start.saturating_sub(whole.start()),
-                        ) =>
+                        if is_generic_false_positive(value, whole_bytes, val_offset) =>
+                    {
+                        continue;
+                    }
+                    "sql-cli-password"
+                        if is_sql_cli_false_positive(value, whole_bytes, val_offset) =>
                     {
                         continue;
                     }
@@ -400,70 +452,79 @@ impl Detector {
         if !text.contains("\"kty\"") {
             return;
         }
-        let lines: Vec<&str> = text.lines().collect();
-        let mut kty_lines: Vec<(usize, bool)> = Vec::new(); // (line_idx, is_oct)
-        for (i, line) in lines.iter().enumerate() {
-            if !line.contains("\"kty\"") {
+        let bytes = text.as_bytes();
+        let mut stack: Vec<usize> = Vec::new();
+        let mut in_str = false;
+        let mut escaped = false;
+        for (i, &b) in bytes.iter().enumerate() {
+            if in_str {
+                if escaped {
+                    escaped = false;
+                } else if b == b'\\' {
+                    escaped = true;
+                } else if b == b'"' {
+                    in_str = false;
+                }
                 continue;
             }
-            if line.contains("\"RSA\"") || line.contains("\"EC\"") || line.contains("\"OKP\"") {
-                kty_lines.push((i, false));
-            } else if line.contains("\"oct\"") {
-                kty_lines.push((i, true));
-            }
-        }
-        if kty_lines.is_empty() {
-            return;
-        }
-        for (i, line) in lines.iter().enumerate() {
-            let near_asym = kty_lines
-                .iter()
-                .any(|&(k, is_oct)| !is_oct && k.abs_diff(i) <= 20);
-            let near_oct = kty_lines
-                .iter()
-                .any(|&(k, is_oct)| is_oct && k.abs_diff(i) <= 10);
-            if !near_asym && !near_oct {
-                continue;
-            }
-            if is_inline_ignored(line.as_bytes()) {
-                continue;
-            }
-            let field_key = if near_asym && line.contains("\"d\"") {
-                "\"d\""
-            } else if near_oct && line.contains("\"k\"") {
-                "\"k\""
-            } else {
-                continue;
-            };
-            let Some(val) = extract_json_string_field(line, field_key) else {
-                continue;
-            };
-            if val.len() < 24
-                || val.len() > 4096
-                || !val.bytes().all(|b| {
-                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+' | b'/' | b'=')
-                })
-            {
-                continue;
-            }
-            let bytes = val.as_bytes();
-            if shannon(bytes) <= 3.5 {
-                continue;
-            }
-            if hits.iter().any(|h| h.secret == bytes) {
-                continue;
-            }
-            let allowlisted = self.rules.rules[jwk_rule]
-                .allowlists
-                .iter()
-                .chain(&self.rules.global)
-                .any(|a| a.allows_content(bytes, line.as_bytes(), line.as_bytes()));
-            if !allowlisted {
-                hits.push(RawHit {
-                    rule: jwk_rule,
-                    secret: bytes.to_vec(),
-                    line: (i + 1) as u32,
-                });
+            match b {
+                b'"' => in_str = true,
+                b'{' => stack.push(i),
+                b'}' => {
+                    let Some(start) = stack.pop() else { continue };
+                    let obj = &text[start..=i];
+                    if obj.len() > 32_768 || !obj.contains("\"kty\"") {
+                        continue;
+                    }
+                    let fields = parse_top_level_json_strings(obj, start);
+                    let kty = fields
+                        .iter()
+                        .find(|(k, _, _)| *k == "kty")
+                        .map(|(_, v, _)| *v);
+                    let target_key = match kty {
+                        Some("RSA" | "EC" | "OKP") => "d",
+                        Some("oct") => "k",
+                        _ => continue,
+                    };
+                    for &(k, val, val_offset) in &fields {
+                        if k != target_key {
+                            continue;
+                        }
+                        if val.len() < 24
+                            || val.len() > 4096
+                            || !val.bytes().all(|c| {
+                                c.is_ascii_alphanumeric()
+                                    || matches!(c, b'-' | b'_' | b'+' | b'/' | b'=')
+                            })
+                        {
+                            continue;
+                        }
+                        let val_bytes = val.as_bytes();
+                        if shannon(val_bytes) <= 3.5 {
+                            continue;
+                        }
+                        let line_slice = line_around(data, val_offset, val_offset + val.len());
+                        if is_inline_ignored(line_slice) {
+                            continue;
+                        }
+                        if hits.iter().any(|h| h.secret == val_bytes) {
+                            continue;
+                        }
+                        let allowlisted = self.rules.rules[jwk_rule]
+                            .allowlists
+                            .iter()
+                            .chain(&self.rules.global)
+                            .any(|a| a.allows_content(val_bytes, line_slice, line_slice));
+                        if !allowlisted {
+                            hits.push(RawHit {
+                                rule: jwk_rule,
+                                secret: val_bytes.to_vec(),
+                                line: line_number(data, val_offset),
+                            });
+                        }
+                    }
+                }
+                _ => {}
             }
         }
     }
@@ -580,7 +641,9 @@ fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
 /// Validate a PEM private key match:
 /// - rejects documentation ellipses (`...`)
 /// - rejects matches bridging across multiple `-----BEGIN` / `-----END` headers
-/// - requires at least 64 Base64 body characters outside PEM metadata header lines
+/// - requires at least 64 Base64 body characters outside PEM metadata header lines,
+///   with at least one contiguous Base64 chunk of >= 16 characters and Shannon entropy > 3.5
+///   (rejecting English prose placeholders and repeated dummy characters).
 fn is_valid_pem_private_key(pem: &[u8]) -> bool {
     if pem.windows(3).any(|w| w == b"...") {
         return false;
@@ -602,13 +665,15 @@ fn is_valid_pem_private_key(pem: &[u8]) -> bool {
     if body.windows(10).any(|w| w == b"-----BEGIN") || body.windows(8).any(|w| w == b"-----END") {
         return false;
     }
-    let mut b64_chars = 0usize;
     let Ok(body_str) = std::str::from_utf8(body) else {
         return false;
     };
+    let mut b64_buf: Vec<u8> = Vec::with_capacity(256);
+    let mut max_run = 0usize;
     for raw_line in body_str.split('\n') {
-        // Handle JSON-escaped `\n` embedded PEM blocks as well as real newlines
+        // Handle JSON-escaped `\r\n` and `\n` embedded PEM blocks as well as real newlines
         for sub in raw_line.split("\\n") {
+            let sub = sub.strip_suffix("\\r").unwrap_or(sub);
             let trimmed = sub.trim();
             if trimmed.starts_with("Proc-Type:")
                 || trimmed.starts_with("DEK-Info:")
@@ -619,16 +684,27 @@ fn is_valid_pem_private_key(pem: &[u8]) -> bool {
             {
                 continue;
             }
-            b64_chars += trimmed
-                .bytes()
-                .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
-                .count();
-            if b64_chars >= 64 {
-                return true;
+            // Split on whitespace / quotes / string concatenation delimiters to measure
+            // contiguous Base64 runs (rejects prose like "Paste your private key here...").
+            for tok in trimmed.split(|c: char| {
+                c.is_ascii_whitespace() || matches!(c, '"' | '\'' | '`' | ',' | ';' | '\\')
+            }) {
+                let tok = tok.trim_matches('+');
+                if tok.len() >= 12
+                    && tok
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                {
+                    max_run = max_run.max(tok.len());
+                    if b64_buf.len() < 512 {
+                        let take = (512 - b64_buf.len()).min(tok.len());
+                        b64_buf.extend_from_slice(&tok.as_bytes()[..take]);
+                    }
+                }
             }
         }
     }
-    false
+    b64_buf.len() >= 64 && max_run >= 16 && shannon(&b64_buf) > 3.5
 }
 
 /// Validate a Base64-encoded HTTP Basic Auth credential (`Basic <base64>`):
@@ -702,6 +778,22 @@ fn is_generic_false_positive(value: &[u8], whole: &[u8], val_offset: usize) -> b
             Some(b'\'' | b'"' | b'`')
         );
     if !is_quoted {
+        // Strip trailing Base64 `=` padding before checking for `==` / `!=` / `&&` / `||`
+        // comparison/boolean operators so valid unquoted Base64 values (`userpwd=am9lOnNlY3JldA==`)
+        // are preserved while JS/code comparisons (`"topKeyDown"===e`, `return-1!==g.indexOf(...)`)
+        // are rejected.
+        let mut core_end = value.len();
+        while core_end > 0 && value[core_end - 1] == b'=' {
+            core_end -= 1;
+        }
+        let core = &value[..core_end];
+        if value.starts_with(b"=")
+            || core
+                .windows(2)
+                .any(|w| matches!(w, b"==" | b"!=" | b"&&" | b"||"))
+        {
+            return true;
+        }
         if let Ok(s) = std::str::from_utf8(value) {
             if is_unquoted_code_ident(s) {
                 return true;
@@ -737,6 +829,17 @@ fn is_generic_false_positive(value: &[u8], whole: &[u8], val_offset: usize) -> b
         }
     }
     false
+}
+
+/// Filter non-secret code identifiers and short multi-byte UTF-8 placeholders from `sql-cli-password`.
+fn is_sql_cli_false_positive(value: &[u8], whole: &[u8], val_offset: usize) -> bool {
+    let Ok(s) = std::str::from_utf8(value) else {
+        return true;
+    };
+    if s.chars().count() < 4 {
+        return true;
+    }
+    is_generic_false_positive(value, whole, val_offset)
 }
 
 fn extract_lhs_ident(prefix: &[u8]) -> Option<&[u8]> {
@@ -782,6 +885,10 @@ fn is_unquoted_code_ident(s: &str) -> bool {
     if !bytes.iter().all(u8::is_ascii_alphabetic) {
         return false;
     }
+    // Single TitleCase word (e.g. `password: String`, `"password" => Resource`)
+    if bytes[0].is_ascii_uppercase() && bytes[1..].iter().all(u8::is_ascii_lowercase) {
+        return true;
+    }
     // camelCase / PascalCase with optional internal acronym (e.g. testLDAPPassword, EncodingAESKey)
     let mut humps = 0usize;
     let mut long_lower_humps = 0usize;
@@ -825,14 +932,104 @@ fn is_unquoted_code_ident(s: &str) -> bool {
     humps >= 2 && long_lower_humps >= 1
 }
 
-fn extract_json_string_field<'a>(line: &'a str, key_quoted: &str) -> Option<&'a str> {
-    let idx = line.find(key_quoted)?;
-    let rest = &line[idx + key_quoted.len()..];
-    let rest = rest.trim_start();
-    let rest = rest.strip_prefix(':')?.trim_start();
-    let rest = rest.strip_prefix('"')?;
-    let end = rest.find('"')?;
-    Some(&rest[..end])
+/// Parse top-level `"key": "value"` string pairs inside a JSON object slice `{ ... }`.
+/// Nested objects/arrays are skipped so each JWK object is evaluated strictly within its own braces.
+fn parse_top_level_json_strings(obj: &str, base_offset: usize) -> Vec<(&str, &str, usize)> {
+    let bytes = obj.as_bytes();
+    if bytes.len() < 2 || bytes[0] != b'{' {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    let mut i = 1usize;
+    let end = bytes.len() - 1;
+    let mut depth = 0usize;
+
+    while i < end {
+        let b = bytes[i];
+        if b.is_ascii_whitespace() || b == b',' {
+            i += 1;
+            continue;
+        }
+        if depth > 0 {
+            match b {
+                b'"' => {
+                    i = skip_json_string(bytes, i);
+                }
+                b'{' | b'[' => {
+                    depth += 1;
+                    i += 1;
+                }
+                b'}' | b']' => {
+                    depth = depth.saturating_sub(1);
+                    i += 1;
+                }
+                _ => i += 1,
+            }
+            continue;
+        }
+        if b != b'"' {
+            if b == b'{' || b == b'[' {
+                depth += 1;
+            }
+            i += 1;
+            continue;
+        }
+        let key_start = i + 1;
+        let key_next = skip_json_string(bytes, i);
+        if key_next <= key_start {
+            break;
+        }
+        let key = &obj[key_start..key_next - 1];
+        i = key_next;
+        while i < end && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= end || bytes[i] != b':' {
+            continue;
+        }
+        i += 1;
+        while i < end && bytes[i].is_ascii_whitespace() {
+            i += 1;
+        }
+        if i >= end {
+            break;
+        }
+        if bytes[i] == b'"' {
+            let val_start = i + 1;
+            let val_next = skip_json_string(bytes, i);
+            if val_next <= val_start {
+                break;
+            }
+            let val = &obj[val_start..val_next - 1];
+            out.push((key, val, base_offset + val_start));
+            i = val_next;
+        } else if bytes[i] == b'{' || bytes[i] == b'[' {
+            depth += 1;
+            i += 1;
+        } else {
+            while i < end && !matches!(bytes[i], b',' | b'}') {
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn skip_json_string(bytes: &[u8], start_quote: usize) -> usize {
+    let mut i = start_quote + 1;
+    let mut escaped = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if escaped {
+            escaped = false;
+        } else if b == b'\\' {
+            escaped = true;
+        } else if b == b'"' {
+            return i + 1;
+        }
+        i += 1;
+    }
+    bytes.len()
 }
 
 pub fn is_binary(data: &[u8]) -> bool {
@@ -1418,6 +1615,135 @@ mod tests {
             assert!(
                 found.iter().any(|(r, _, _)| r == rule_id),
                 "expected {rule_id} on {tok}, got {found:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn detects_adversarial_edge_cases_without_false_positives() {
+        let d = Detector::new(RuleSet::builtin());
+
+        // 1. OpenSSH DER private key + trailing Base64 `==` padding preserved
+        let openssh_der = format!(
+            "b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZWQyNTUxOQAAACB{}+/==",
+            "1234567890abcdefABCDEF1234567890"
+        );
+        let found_ssh = hits(&d, &format!("k = \"{openssh_der}\"\n"));
+        assert_eq!(found_ssh, vec![("private-key-der".into(), openssh_der, 1)]);
+
+        let pkcs1_der = format!(
+            "MIIEpAIBAAKCAQEA{}==",
+            "4qTrblG1QjselyiQQnMnyjJHH2h/mxCOYYmyJbxv+OWAjKr+ZnAamRegZSC7YJ2NxnUCNsco"
+        );
+        let found_der = hits(&d, &format!("der = \"{pkcs1_der}\"\n"));
+        assert_eq!(found_der, vec![("private-key-der".into(), pkcs1_der, 1)]);
+
+        // 2. Unclosed BEGIN marker must NOT swallow a subsequent real PEM private key
+        let body = "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB\naNY8nMnFTnJCZPnzrGT3JOMZTqLlhEAcSv9zHgIYOgdvbTn4bOTTHnSBmTyqh8Y\n";
+        let unclosed_then_real = format!(
+            "# marker: -----BEGIN RSA {k}-----\n-----BEGIN RSA {k}-----\n{body}-----END RSA {k}-----\n",
+            k = "PRIVATE KEY"
+        );
+        let found_pem = hits(&d, &unclosed_then_real);
+        assert_eq!(found_pem.len(), 1, "{found_pem:?}");
+        assert_eq!(found_pem[0].0, "private-key");
+        assert_eq!(found_pem[0].2, 2);
+
+        // 3. Prose inside BEGIN/END PRIVATE KEY block must be rejected
+        let prose_pem = format!(
+            "-----BEGIN {k}-----\nPaste your private key material from the cloud console right here and keep it safe\n-----END {k}-----\n",
+            k = "PRIVATE KEY"
+        );
+        assert!(
+            hits(&d, &prose_pem).is_empty(),
+            "{:?}",
+            hits(&d, &prose_pem)
+        );
+
+        // 4. All `with*` setter variants in sql-cli-password must fire (no missing keywords)
+        for line in [
+            "client.withSecretKey(\"k9Vm3Lp2Qx7!Ab4#\");\n",
+            "client.withClientSecret(\"z8Xw2Mn5Rp9!Cd6$\");\n",
+            "client.withAccessToken(\"t7Yv1Kl4Qo8!Ef3%\");\n",
+            "client.withPasswd(\"p6Wu0Jk3Pn7!Gh2^\");\n",
+        ] {
+            let found = hits(&d, line);
+            assert!(
+                found.iter().any(|(r, _, _)| r == "sql-cli-password"),
+                "expected sql-cli-password on {line:?}, got {found:?}"
+            );
+        }
+
+        // 5. Tab-separated HTTP Basic and Bearer headers
+        let tab_auth = "Authorization: Basic\tYWxpY2U6czNjcjN0UGFzcyE=\nAuthorization: Bearer\teW91J3JlIG5vdCBzdXBwb3NlZCB0byBkZWNvZGU=\n";
+        let found_tab = hits(&d, tab_auth);
+        assert!(found_tab.iter().any(|(r, _, _)| r == "http-basic-auth"));
+        assert!(found_tab.iter().any(|(r, _, _)| r == "http-bearer-auth"));
+
+        // 6. Azure AD client secret starting/ending with `~` or `-`
+        let az = "A=\"~aB8Q~xYz1234567890AbCdEfGhIjKlMnOpQrSt\"\nB=\"-x18Q~xYz1234567890AbCdEfGhIjKlMnOpQrSt~\"\n";
+        let found_az = hits(&d, az);
+        assert_eq!(found_az.len(), 2, "{found_az:?}");
+        assert!(found_az
+            .iter()
+            .all(|(r, _, _)| r == "azure-ad-client-secret"));
+
+        // 7. Single-line JWKS with multiple private keys (EC + oct) & public JWK isolation
+        let jwks = "{\"keys\":[{\"kty\":\"EC\",\"crv\":\"P-256\",\"d\":\"jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI\",\"x\":\"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\"},{\"kty\":\"oct\",\"k\":\"GawgguFyGrWKav7AX4VKUg29384756192837465\"}]}\n";
+        let found_jwks = hits(&d, jwks);
+        assert_eq!(found_jwks.len(), 2, "{found_jwks:?}");
+        assert!(found_jwks.iter().all(|(r, _, _)| r == "jwk-private-key"));
+
+        let pub_plus_other = "{\"kty\": \"RSA\", \"n\": \"0vx7agoebGcQSuuPiLJXZptN9nndrQmbXEps2aiAFbWhM78\", \"e\": \"AQAB\"}\n{\"svg\": true, \"d\": \"M10_20_L30_40_C50_60_70_80_Z90_100_abcDEF\"}\n";
+        assert!(
+            hits(&d, pub_plus_other).is_empty(),
+            "public JWK must not taint unrelated JSON object: {:?}",
+            hits(&d, pub_plus_other)
+        );
+
+        // 8. NTLM / 1Password / Sentry / Atlassian preserve trailing `==` padding
+        let ntlm_eq = format!(
+            "Authorization: NTLM {}{}==\n",
+            "TlRMTVNTUAADAAAAGAAYAEAAAAAYABgAWAAAAAAAAABw",
+            "AAAACAAIAHAAAAALAAsAeAAAAAAAAAAAAAAAhoIBAFpk"
+        );
+        let found_ntlm = hits(&d, &ntlm_eq);
+        assert_eq!(found_ntlm.len(), 1, "{found_ntlm:?}");
+        assert!(found_ntlm[0].1.ends_with("=="), "{found_ntlm:?}");
+
+        // 9. URL query param truncation, unquoted Base64 `==` preservation, and code/minified JS FP filtering
+        let url_clean = hits(
+            &d,
+            "url = \"https://api.example.com/cb?secret=5ZH7Y5CTFWOXN7EOLGBM&fmt=json&v=2\"\n",
+        );
+        assert_eq!(
+            url_clean,
+            vec![("generic-api-key".into(), "5ZH7Y5CTFWOXN7EOLGBM".into(), 1)]
+        );
+        let cookie_b64 = hits(&d, "Cookie: userpwd=am9lOnNlY3JldA==\n");
+        assert_eq!(
+            cookie_b64,
+            vec![("generic-password".into(), "am9lOnNlY3JldA==".into(), 1)]
+        );
+        let env_sym = hits(&d, "ENV AUTH_TOKEN=CWSMkDvCf^(8v+tB&Exy\n");
+        assert_eq!(env_sym.len(), 1, "{env_sym:?}");
+
+        for fp_line in [
+            "expect(repo).to receive(:find_by).with(token: hashed_token).and_return(token)\n",
+            "this.credential = credentialDataService!!.save(this.credential)\n",
+            "url = \"https://graph.qq.com/oauth2.0/me?access_token=secret-access-token&fmt=json&unionid=1\"\n",
+            "if(\"topKeyDown\"===e)&&N&&N.value!==I)return I\n",
+            "case\"topKeyUp\":return-1!==g.indexOf(t.keyCode);\n",
+            "svn --username user --password passwd co $Code\n",
+            "mycli --password MY_ENV_VAR\n",
+            "mycli --password newPassword\n",
+            "GRANT ALL ON *.* TO 'u'@'%' IDENTIFIED BY '密码';\n",
+            "# \"password\"           => Resource Owner Password Credentials Grant Flow\n",
+        ] {
+            assert!(
+                hits(&d, fp_line).is_empty(),
+                "unexpected FP on {fp_line:?}: {:?}",
+                hits(&d, fp_line)
             );
         }
     }
