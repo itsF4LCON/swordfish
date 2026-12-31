@@ -17,10 +17,16 @@ swordfish tells you **the story of each leak**:
   still on another branch), `removed_but_in_history` ("rotate this key"), or
   `unreachable_only` (only reachable from the reflog or dangling objects)
 
-swordfish is **read-only** (it never writes to the repo it scans) and makes
-**no network calls**.
+`swordfish scan` is **read-only** (it never writes to the repo it scans) and
+makes **no network calls** by default. Network access is strictly opt-in
+(`swordfish github` for PR refs & fork networks, and `--verify --verify-scope FILE`
+for fail-closed live-secret verification).
 
 ## Install
+
+Download a signed prebuilt binary for Linux, macOS, or Windows from
+[GitHub Releases](https://github.com/itsF4LCON/swordfish/releases), or install
+from source:
 
 ```sh
 cargo install --git https://github.com/itsF4LCON/swordfish swordfish-git
@@ -76,6 +82,37 @@ jobs:
 On every push, the Action diffs findings against the previous run, fails on new
 leaks, and emits a `"Rotate this key"` warning annotation on any commit that
 deleted a secret that still lives in git history.
+
+### HTML timeline report
+
+```sh
+swordfish scan --format html . > report.html
+```
+
+Writes a single self-contained HTML5 file (inline CSS/JS, zero CDN or network
+calls) with interactive filters, a shared UTC timeline axis, and bars coloured
+offline from `.git/config` by exposure scope: **public remote**, **pushed**,
+or **local only**. Secrets remain redacted unless `--show-secrets` is passed
+(which adds a prominent warning banner).
+
+### Live verification (opt-in, fail-closed)
+
+```sh
+swordfish scan --verify --verify-scope scope.toml .
+```
+
+```toml
+# scope.toml — repositories you own or are authorised to test
+allowed_repos = [
+  "https://github.com/my-org/my-repo.git",
+  "github:my-org/my-repo",
+]
+```
+
+Live verification is strictly **fail-closed**: a missing, unreadable, or
+unparsable scope file, or a repository not listed in `allowed_repos`, performs
+zero network calls. Supports read-only checks for GitHub, Stripe, Slack, OpenAI,
+Anthropic, GitLab, Hugging Face, SendGrid, Linear, and npm.
 
 Exit codes: **0** no findings, **1** findings, **2** error. Drop it straight
 into CI.
