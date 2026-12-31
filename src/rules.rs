@@ -1,7 +1,55 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use regex::bytes::Regex;
 use serde::Deserialize;
+
+#[derive(Debug, Default, Deserialize)]
+pub struct ScanConfig {
+    pub max_blob_size: Option<u64>,
+    pub refs_only: Option<bool>,
+    pub baseline: Option<PathBuf>,
+}
+
+#[derive(Debug, Default)]
+pub struct RepoConfig {
+    pub path: PathBuf,
+    pub scan: ScanConfig,
+    pub rules: RuleSet,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRepoConfig {
+    #[serde(default)]
+    scan: ScanConfig,
+}
+
+/// Discover `.swordfish.toml` in the repository worktree root (if any).
+pub fn discover_repo_config(path: &Path) -> Option<PathBuf> {
+    let repo = gix::discover_opts(path, Default::default(), gix::open::Options::isolated()).ok()?;
+    let workdir = repo.workdir()?;
+    let candidate = workdir.join(".swordfish.toml");
+    candidate.is_file().then_some(candidate)
+}
+
+impl RepoConfig {
+    pub fn load(path: &Path) -> Result<Self, RuleError> {
+        let text = std::fs::read_to_string(path).map_err(|source| RuleError::Io {
+            path: path.display().to_string(),
+            source,
+        })?;
+        let origin = path.display().to_string();
+        let raw: RawRepoConfig = toml::from_str(&text).map_err(|source| RuleError::Toml {
+            origin: origin.clone(),
+            source,
+        })?;
+        let rules = RuleSet::from_toml_str(&text, &origin)?;
+        Ok(RepoConfig {
+            path: path.to_path_buf(),
+            scan: raw.scan,
+            rules,
+        })
+    }
+}
 
 const BUILTIN_RULES: &str = include_str!("rules/default.toml");
 
@@ -90,7 +138,7 @@ impl Rule {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct RuleSet {
     pub rules: Vec<Rule>,
     pub global: Vec<Allowlist>,
@@ -118,7 +166,10 @@ impl RuleSet {
         for rule in other.rules {
             match self.rules.iter_mut().find(|r| r.id == rule.id) {
                 Some(existing) => *existing = rule,
-                None => self.rules.push(rule),
+                None => match self.rules.iter().position(|r| r.id == "generic-api-key") {
+                    Some(pos) => self.rules.insert(pos, rule),
+                    None => self.rules.push(rule),
+                },
             }
         }
         self.global.extend(other.global);

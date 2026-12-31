@@ -1,0 +1,157 @@
+mod common;
+
+use std::io::Write;
+use std::time::Instant;
+
+use assert_cmd::Command;
+use common::*;
+use swordfish_git::detect::{BlobScan, Detector};
+use swordfish_git::rules::RuleSet;
+
+fn swordfish() -> Command {
+    Command::cargo_bin("swordfish").expect("binary built")
+}
+
+#[test]
+fn hostile_and_corrupt_archives_never_panic_or_oom() {
+    let d = Detector::new(RuleSet::builtin());
+
+    // 1. Truncated/corrupt gzip header
+    assert_eq!(d.scan(&[0x1f, 0x8b, 0x08, 0xff, 0x00]), BlobScan::Binary);
+
+    // 2. Truncated/corrupt zip header claiming u32::MAX compressed size
+    let mut bad_zip = Vec::new();
+    bad_zip.extend_from_slice(b"PK\x03\x04");
+    bad_zip.resize(30, 0);
+    bad_zip[18..22].copy_from_slice(&u32::MAX.to_le_bytes());
+    assert_eq!(d.scan(&bad_zip), BlobScan::Binary);
+
+    // 3. Zip-bomb-style highly compressible 5 MiB gzip stream (capped at 2 MiB)
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    gz.write_all(&vec![b'A'; 5 * 1024 * 1024]).unwrap();
+    let bomb = gz.finish().unwrap();
+    let started = Instant::now();
+    assert_eq!(d.scan(&bomb), BlobScan::Binary);
+    assert!(
+        started.elapsed().as_secs() < 2,
+        "archive cap should stop inflation immediately"
+    );
+}
+
+#[test]
+fn one_mib_minified_js_scans_linearly_without_redos() {
+    let d = Detector::new(RuleSet::builtin());
+    let mut js = String::with_capacity(1024 * 1024);
+    while js.len() < 1000 * 1024 {
+        js.push_str("var key=getKey(a,b),token=cfg.token,password=ctx.pass;");
+    }
+    let started = Instant::now();
+    let res = d.scan(js.as_bytes());
+    assert!(matches!(res, BlobScan::Hits(ref h) if h.is_empty()));
+    assert!(
+        started.elapsed().as_secs() < 2,
+        "1 MiB minified JS took {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn corrupt_reflog_never_panics_and_still_finds_real_secrets() {
+    let fx = Fixture::new();
+    let env = format!("AWS_ACCESS_KEY_ID={}\n", aws_key());
+    fx.commit("HEAD", &[], &[(".env", env.as_bytes())], T0, "Alice");
+
+    let log_dir = fx.path().join(".git/logs");
+    std::fs::create_dir_all(&log_dir).unwrap();
+    std::fs::write(
+        log_dir.join("HEAD"),
+        b"totally corrupt reflog line\n\xff\xfe\xfd garbage\n",
+    )
+    .unwrap();
+
+    let result = fx.scan(T0 + DAY);
+    assert_eq!(result.findings.len(), 1);
+    assert!(!result.warnings.is_empty());
+}
+
+#[test]
+fn inline_swordfish_ignore_and_gitleaks_allow_suppress_lines() {
+    let d = Detector::new(RuleSet::builtin());
+    let content = format!(
+        "AWS_ACCESS_KEY_ID={} # swordfish:ignore\n\
+         GH_TOKEN={} // gitleaks:allow\n\
+         STRIPE_KEY={}\n",
+        aws_key(),
+        github_token(),
+        stripe_key()
+    );
+    let BlobScan::Hits(found) = d.scan(content.as_bytes()) else {
+        panic!("expected hits");
+    };
+    assert_eq!(found.len(), 1, "only the unignored Stripe key should fire");
+    assert_eq!(d.rules().rules[found[0].rule].id, "stripe-secret-key");
+}
+
+#[test]
+fn auto_discovers_dot_swordfish_toml_and_respects_no_config() {
+    let fx = Fixture::new();
+    let custom = format!(
+        "INTERNAL_TOKEN={}{}\n",
+        "myorg_", "a1b2c3d4e5f6g7h8i9j0k1l2"
+    );
+    let ignored = format!("AWS_ACCESS_KEY_ID={}\n", aws_key());
+    fx.commit(
+        "HEAD",
+        &[],
+        &[
+            ("src/app.env", custom.as_bytes()),
+            ("fixtures/fake.env", ignored.as_bytes()),
+        ],
+        T0,
+        "Alice",
+    );
+
+    let cfg = r#"
+[scan]
+refs_only = true
+
+[allowlist]
+paths = ['''^fixtures/''']
+
+[[rules]]
+id = "myorg-token"
+description = "Custom org token"
+regex = '''\b(myorg_[a-z0-9]{24})\b'''
+keywords = ["myorg_"]
+"#;
+    std::fs::write(fx.path().join(".swordfish.toml"), cfg).unwrap();
+
+    // Default scan auto-discovers .swordfish.toml: finds myorg-token and skips fixtures/
+    let out = swordfish()
+        .args(["scan", "--format", "json"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["stats"]["findings"], 1);
+    assert_eq!(report["findings"][0]["rule_id"], "myorg-token");
+
+    // --no-config ignores .swordfish.toml: aws-access-key-id in fixtures/ is no longer allowlisted
+    // and custom rule `myorg-token` is not loaded
+    let out_nc = swordfish()
+        .args(["scan", "--no-config", "--format", "json"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out_nc.status.code(), Some(1));
+    let report_nc: serde_json::Value = serde_json::from_slice(&out_nc.stdout).unwrap();
+    let rules_nc: Vec<&str> = report_nc["findings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f["rule_id"].as_str().unwrap())
+        .collect();
+    assert!(rules_nc.contains(&"aws-access-key-id"), "{rules_nc:?}");
+    assert!(!rules_nc.contains(&"myorg-token"), "{rules_nc:?}");
+}

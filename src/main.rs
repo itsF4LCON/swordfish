@@ -17,7 +17,7 @@ use swordfish_git::gitlab::{
 use swordfish_git::html::render_html;
 use swordfish_git::redact::fingerprint;
 use swordfish_git::report::{render_pretty, Report};
-use swordfish_git::rules::RuleSet;
+use swordfish_git::rules::{discover_repo_config, RepoConfig, RuleSet};
 use swordfish_git::sarif::render_sarif;
 use swordfish_git::scan::now_unix;
 use swordfish_git::verify::{require_scope_path, verify_findings, VerifyEndpoints};
@@ -58,8 +58,8 @@ struct CommonArgs {
     #[arg(long, value_name = "FILE")]
     rules: Option<PathBuf>,
 
-    #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_BLOB_SIZE)]
-    max_blob_size: u64,
+    #[arg(long, value_name = "N")]
+    max_blob_size: Option<u64>,
 
     #[arg(long)]
     show_secrets: bool,
@@ -106,6 +106,10 @@ struct ScanArgs {
     /// Scan only blobs staged in the git index (fast pre-commit hook mode)
     #[arg(long)]
     staged: bool,
+
+    /// Ignore any `.swordfish.toml` configuration file in the repository
+    #[arg(long)]
+    no_config: bool,
 
     #[command(flatten)]
     common: CommonArgs,
@@ -194,11 +198,15 @@ fn main() -> ExitCode {
     }
 }
 
-fn load_rules(common: &CommonArgs) -> anyhow::Result<RuleSet> {
-    let rules = match &common.rules {
-        Some(path) => RuleSet::builtin_with_file(path)?,
-        None => RuleSet::builtin(),
-    };
+fn load_rules(common: &CommonArgs, repo_cfg: Option<&RepoConfig>) -> anyhow::Result<RuleSet> {
+    let mut rules = RuleSet::builtin();
+    if let Some(cfg) = repo_cfg {
+        rules.extend(cfg.rules.clone());
+    }
+    if let Some(path) = &common.rules {
+        let extra = RuleSet::builtin_with_file(path)?;
+        rules.extend(extra);
+    }
     if common.show_secrets {
         eprintln!(
             "swordfish: warning: --show-secrets prints secrets in full; do not share this output"
@@ -209,20 +217,47 @@ fn load_rules(common: &CommonArgs) -> anyhow::Result<RuleSet> {
 
 fn run_scan(args: ScanArgs) -> anyhow::Result<u8> {
     let scope_path = require_scope_path(args.common.verify, args.common.verify_scope.as_deref())?;
-    let baseline = args
+    let repo_cfg = if args.no_config {
+        None
+    } else {
+        discover_repo_config(&args.path)
+            .map(|p| RepoConfig::load(&p))
+            .transpose()?
+    };
+
+    let baseline_path = args.common.baseline.clone().or_else(|| {
+        repo_cfg.as_ref().and_then(|cfg| {
+            cfg.scan.baseline.as_ref().map(|rel| {
+                if rel.is_absolute() {
+                    rel.clone()
+                } else {
+                    cfg.path
+                        .parent()
+                        .map_or_else(|| rel.clone(), |dir| dir.join(rel))
+                }
+            })
+        })
+    });
+    let baseline = baseline_path.as_deref().map(load_baseline).transpose()?;
+    let rules = load_rules(&args.common, repo_cfg.as_ref())?;
+    let max_blob_size = args
         .common
-        .baseline
-        .as_deref()
-        .map(load_baseline)
-        .transpose()?;
-    let rules = load_rules(&args.common)?;
+        .max_blob_size
+        .or_else(|| repo_cfg.as_ref().and_then(|c| c.scan.max_blob_size))
+        .unwrap_or(DEFAULT_MAX_BLOB_SIZE);
+    let refs_only = args.common.refs_only
+        || repo_cfg
+            .as_ref()
+            .and_then(|c| c.scan.refs_only)
+            .unwrap_or(false);
+
     let now = now_unix();
     let opts = ScanOptions {
         path: args.path,
         rules,
-        max_blob_size: args.common.max_blob_size,
+        max_blob_size,
         now,
-        refs_only: args.common.refs_only,
+        refs_only,
     };
     let mut result = if args.staged {
         scan_staged(opts)?
@@ -242,12 +277,12 @@ fn run_github(args: GithubArgs) -> anyhow::Result<u8> {
         .as_deref()
         .map(load_baseline)
         .transpose()?;
-    let rules = load_rules(&args.common)?;
+    let rules = load_rules(&args.common, None)?;
     let now = now_unix();
     let mut result = scan_github(GithubScanOptions {
         repo: args.repo,
         rules,
-        max_blob_size: args.common.max_blob_size,
+        max_blob_size: args.common.max_blob_size.unwrap_or(DEFAULT_MAX_BLOB_SIZE),
         now,
         refs_only: args.common.refs_only,
         include_forks: !args.no_forks,
@@ -270,12 +305,12 @@ fn run_gitlab(args: GitlabArgs) -> anyhow::Result<u8> {
         .as_deref()
         .map(load_baseline)
         .transpose()?;
-    let rules = load_rules(&args.common)?;
+    let rules = load_rules(&args.common, None)?;
     let now = now_unix();
     let mut result = scan_gitlab(GitlabScanOptions {
         project: args.project,
         rules,
-        max_blob_size: args.common.max_blob_size,
+        max_blob_size: args.common.max_blob_size.unwrap_or(DEFAULT_MAX_BLOB_SIZE),
         now,
         refs_only: args.common.refs_only,
         include_forks: !args.no_forks,

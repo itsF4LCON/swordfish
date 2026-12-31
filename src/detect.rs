@@ -260,6 +260,9 @@ impl Detector {
                     }
                 }
                 let line = line_around(data, whole.start(), whole.end());
+                if is_inline_ignored(line) {
+                    continue;
+                }
                 let allowlisted = rule
                     .allowlists
                     .iter()
@@ -312,6 +315,9 @@ impl Detector {
         for (i, line) in text.lines().enumerate() {
             let ln = (i + 1) as u32;
             if !akid_lines.iter().any(|&a| a.abs_diff(ln) <= 10) {
+                continue;
+            }
+            if is_inline_ignored(line.as_bytes()) {
                 continue;
             }
             for token in line
@@ -389,6 +395,9 @@ impl Detector {
                     in_data = false;
                     continue;
                 }
+                if is_inline_ignored(line.as_bytes()) {
+                    continue;
+                }
                 let Some((k, v)) = trimmed.split_once(':') else {
                     continue;
                 };
@@ -457,6 +466,21 @@ fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
 
 pub fn is_binary(data: &[u8]) -> bool {
     data[..data.len().min(BINARY_SNIFF_LEN)].contains(&0)
+}
+
+fn is_inline_ignored(line: &[u8]) -> bool {
+    // Fast ASCII case-insensitive substring check for `swordfish:ignore` or `gitleaks:allow`
+    contains_ignore_ascii_case(line, b"swordfish:ignore")
+        || contains_ignore_ascii_case(line, b"gitleaks:allow")
+}
+
+fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
+    if needle.is_empty() || haystack.len() < needle.len() {
+        return false;
+    }
+    haystack
+        .windows(needle.len())
+        .any(|w| w.eq_ignore_ascii_case(needle))
 }
 
 fn is_gzip(data: &[u8]) -> bool {

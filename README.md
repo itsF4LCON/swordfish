@@ -57,6 +57,7 @@ swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
 | `--refs-only` | only scan commits reachable from refs (skip reflog and dangling objects) |
 | `--staged` | (`scan`) scan only blobs staged in the git index (fast pre-commit hook mode) |
+| `--no-config` | (`scan`) ignore any `.swordfish.toml` in the repository root |
 | `--baseline FILE` | suppress acknowledged fingerprints from a JSON report, TOML (`fingerprints = [...]`), or line-delimited file |
 | `--verify` | opt-in live-secret verification against provider APIs (requires `--verify-scope`) |
 | `--verify-scope FILE` | TOML file listing `allowed_repos` you are authorised to test (fail-closed) |
@@ -237,6 +238,24 @@ stopwords = ["dummy"]
 ```
 
 A rule with the same `id` as a built-in one replaces it.
+
+### Repo config (`.swordfish.toml`) & inline ignores
+
+Drop a `.swordfish.toml` in your repository root and `swordfish scan` picks it
+up automatically (skip with `--no-config`):
+
+```toml
+[scan]
+max_blob_size = 2097152
+refs_only = false
+baseline = ".swordfish-baseline.json"
+
+[allowlist]
+paths = ['''^tests/fixtures/''']
+```
+
+For individual test lines, add `# swordfish:ignore` (or `# gitleaks:allow` for
+drop-in migration from gitleaks) on the same line to suppress that hit.
 
 ## How it's fast
 
