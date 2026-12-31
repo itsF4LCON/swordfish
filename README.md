@@ -107,7 +107,7 @@ Exit codes: **0** no findings, **1** findings, **2** error.
 
 Key options:
 - `--format`: `pretty` (default), `json` (schema v1), `html` (self-contained offline timeline with CSV/JSON export), or `sarif` (SARIF 2.1.0 for GitHub Code Scanning).
-- `--rules FILE`: extend or override the 61 built-in rules ([docs/RULES.md](docs/RULES.md)).
+- `--rules FILE`: extend or override the 63 built-in rules ([docs/RULES.md](docs/RULES.md)).
 - `--staged` / `--dir`: fast pre-commit index scan or plain directory scan.
 - `--baseline FILE`: suppress acknowledged SHA-256 fingerprints (JSON report, TOML, or line-delimited).
 - `--no-config` / `--trust-repo-config`: `.swordfish.toml` is ignored automatically in CI unless `--trust-repo-config` is explicitly passed.
@@ -140,29 +140,32 @@ annotates removal commits with `"Rotate this key"`.
 
 ## Benchmarks & Honest Tradeoffs
 
-- **Third-party labeled head-to-head (Samsung CredData):** Across 25 pinned
-  open-source repositories (1,061 human-reviewed files, 1,480 labeled true
-  secrets, 3,377 labeled false positives) in offline default mode,
-  **Betterleaks 2.0.3** (`49.4%` recall, `0.604` F1, `0.76 s`) and **Gitleaks
-  8.30.1** (`24.6%` recall, `0.376` F1, `1.26 s`) beat standalone **swordfish
-  1.6.0** (`18.0%` recall, `0.286` F1, `1.33 s`), while swordfish matches
-  Gitleaks on Private Keys (`97.1%`), JWTs (`100.0%`), and AWS (`68.8%`).
-  Kingfisher (`91.0%` labeled precision) and TruffleHog lead on live provider
-  verification. Full per-category tables, pinned commits, and methodology are
-  in [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). That coverage gap
-  is why `swordfish trace` exists: pair Betterleaks/Gitleaks/TruffleHog/Kingfisher
-  detection with swordfish's git-DAG timeline forensics.
+- **Third-party labeled head-to-head (Samsung CredData, 50 repos / 1,995 files):**
+  Evaluated across 50 pinned open-source repositories (25 dev + 25 **unseen
+  held-out**, 2,879 labeled true secrets, 8,067 labeled false positives) in
+  offline default mode. **Betterleaks 2.0.3** leads on raw recall (`45.2%`,
+  `0.515` strict F1, `59.8%` strict precision, `1.63 s`); **swordfish 1.6.1**
+  ranks **#2 on F1 and #1 on speed** (`0.66 s` — 5.9× faster than Gitleaks,
+  `27.4%` recall, `77.7%` labeled / `72.3%` strict precision, `0.397` strict
+  F1), ahead of **Gitleaks 8.30.1** (`19.9%` recall, `77.6%` strict precision,
+  `0.316` strict F1, `3.91 s`) on both the dev and unseen held-out splits, and
+  **#1 on Private Key / JWK recall** (`89.4%`). **Kingfisher 2.25.0** (`91.0%`
+  labeled precision) and **TruffleHog 3.101.0** focus on live provider
+  verification (disabled offline). Full split tables, per-category breakdowns,
+  and pinned commits are in [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md).
+  Pair `betterleaks` or `trufflehog` with `swordfish trace` for maximum
+  coverage plus full git-DAG timeline forensics.
 - **Speed (full git history):** Deduplicates blobs across history, prunes
   unchanged subtrees, and runs a two-stage Aho-Corasick + regex pipeline in
   parallel with rayon. Scans `rust-lang/cargo` (25k commits, 62k blobs) in
   **1.66 s** and `cli/cli` (14k commits, 31k blobs) in **651 ms**.
 - **Timeline & git edge-case accuracy (synthetic corpus):** On our author-built
   **synthetic** 6-seed git-history benchmark (`bench/accuracy/`, measured with
-  a local `--release` build of `v1.5.3`; detection rules unchanged in `v1.6.0`),
-  swordfish achieves **100.0% leak timeline accuracy** (exact intro/removal
-  commits, evil merges, reflogs, dangling objects), **98.9% in-scope / 99.1%
-  reachable recall** on the default seed (`100.0%` on seed 1), and **100.0%
-  precision** (`0/342` decoys). Full methodology and limits are in
+  a local `--release` build of `v1.6.1`), swordfish achieves **100.0% leak
+  timeline accuracy** (exact intro/removal commits, evil merges, reflogs,
+  dangling objects), **98.3% in-scope / 98.7% reachable recall** on the default
+  seed (`98.9%` on seed 4), and **100.0% precision** across all 6 seeds
+  (`0/342` decoys). Full methodology and limits are in
   [bench/accuracy/README.md](bench/accuracy/README.md).
 
 ## Stability & License

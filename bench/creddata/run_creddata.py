@@ -60,13 +60,14 @@ def short_id_for(repo_hash: str) -> str:
 def select_cohort(
     creddata_dir: pathlib.Path,
     limit: int = 25,
+    offset: int = 0,
     min_t: int = 15,
     max_t: int = 300,
     max_files: int = 250,
 ) -> List[Tuple[str, str, str]]:
-    """Deterministic cohort: first `limit` repos sorted alphabetically by URL."""
+    """Deterministic cohort: `limit` repos starting at `offset`, sorted alphabetically by URL."""
     snap = json.loads((creddata_dir / "snapshot.json").read_text(encoding="utf-8"))
-    cohort = []
+    qualifying = []
     for repo_hash, url in sorted(snap.items(), key=lambda kv: kv[1].lower()):
         sid = short_id_for(repo_hash)
         csv_path = creddata_dir / "meta" / f"{sid}.csv"
@@ -80,10 +81,8 @@ def select_cohort(
                 if row["GroundTruth"] == "T":
                     t += 1
         if min_t <= t <= max_t and len(files) <= max_files:
-            cohort.append((url, repo_hash, sid))
-            if len(cohort) >= limit:
-                break
-    return cohort
+            qualifying.append((url, repo_hash, sid))
+    return qualifying[offset : offset + limit]
 
 
 def extract_repo_files(
@@ -682,6 +681,7 @@ def main() -> int:
     ap.add_argument("--trufflehog", type=pathlib.Path)
     ap.add_argument("--kingfisher", type=pathlib.Path)
     ap.add_argument("--limit", type=int, default=25)
+    ap.add_argument("--offset", type=int, default=0)
     ap.add_argument("--json-out", type=pathlib.Path)
     ap.add_argument("--markdown-out", type=pathlib.Path)
     args = ap.parse_args()
@@ -704,7 +704,7 @@ def main() -> int:
         ["git", "-C", str(args.creddata), "rev-parse", "HEAD"], text=True
     ).strip()
 
-    cohort = select_cohort(args.creddata, limit=args.limit)
+    cohort = select_cohort(args.creddata, limit=args.limit, offset=args.offset)
     all_labels: List[LabelRow] = []
     included_repos = []
     skipped_repos = []

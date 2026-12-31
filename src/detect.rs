@@ -259,16 +259,27 @@ impl Detector {
                         continue;
                     }
                 }
+                let whole_bytes = whole.as_bytes();
+                let pre_allowlisted = rule
+                    .allowlists
+                    .iter()
+                    .chain(&self.rules.global)
+                    .filter(|a| a.regex_target != crate::rules::RegexTarget::Line)
+                    .any(|a| a.allows_content(value, whole_bytes, b""));
+                if pre_allowlisted {
+                    continue;
+                }
                 let line = line_around(data, whole.start(), whole.end());
                 if is_inline_ignored(line) {
                     continue;
                 }
-                let allowlisted = rule
+                let line_allowlisted = rule
                     .allowlists
                     .iter()
                     .chain(&self.rules.global)
-                    .any(|a| a.allows_content(value, whole.as_bytes(), line));
-                if allowlisted {
+                    .filter(|a| a.regex_target == crate::rules::RegexTarget::Line)
+                    .any(|a| a.allows_content(value, whole_bytes, line));
+                if line_allowlisted {
                     continue;
                 }
                 hits.push(RawHit {
@@ -500,15 +511,19 @@ fn line_number(data: &[u8], offset: usize) -> u32 {
     u32::try_from(newlines + 1).unwrap_or(u32::MAX)
 }
 
+const MAX_LINE_CONTEXT: usize = 512;
+
 fn line_around(data: &[u8], start: usize, end: usize) -> &[u8] {
-    let line_start = data[..start]
+    let win_start = start.saturating_sub(MAX_LINE_CONTEXT);
+    let win_end = end.saturating_add(MAX_LINE_CONTEXT).min(data.len());
+    let line_start = data[win_start..start]
         .iter()
         .rposition(|&b| b == b'\n')
-        .map_or(0, |p| p + 1);
-    let line_end = data[end..]
+        .map_or(win_start, |p| win_start + p + 1);
+    let line_end = data[end..win_end]
         .iter()
         .position(|&b| b == b'\n')
-        .map_or(data.len(), |p| end + p);
+        .map_or(win_end, |p| end + p);
     &data[line_start..line_end]
 }
 
@@ -600,8 +615,11 @@ mod tests {
         assert!(hits(&d, "password = \"aaaaaaaaaaaaaaaa\"\n").is_empty());
         let found = hits(&d, "db_password = \"q8Zr4Lp2Vx9Nm3Kt\"\n");
         assert_eq!(found.len(), 1, "{found:?}");
-        assert_eq!(found[0].0, "generic-api-key");
+        assert_eq!(found[0].0, "generic-password");
         assert_eq!(found[0].1, "q8Zr4Lp2Vx9Nm3Kt");
+        let found_api = hits(&d, "service_api_key = \"q8Zr4Lp2Vx9Nm3Kt\"\n");
+        assert_eq!(found_api.len(), 1, "{found_api:?}");
+        assert_eq!(found_api[0].0, "generic-api-key");
     }
 
     #[test]

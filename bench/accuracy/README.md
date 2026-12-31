@@ -19,20 +19,21 @@ merge diffs).
 
 ## Summary
 
-### Current (`swordfish v1.5.3`, author-built synthetic corpus)
+### Current (`swordfish v1.6.1`, author-built synthetic corpus)
 
-Measured with a local `--release` build of `swordfish 1.5.3` (default 61 rules)
+Measured with a local `--release` build of `swordfish 1.6.1` (default 63 rules)
 across the same six synthetic seeds (`238` planted secrets, `57` decoys per
 seed). Note that this is an author-built **synthetic** corpus (see
-[Limits](#limits) below):
+[Limits](#limits) below); for third-party labeled ground truth across 50 real
+OSS repos, see [bench/creddata/RESULTS.md](../creddata/RESULTS.md):
 
 | seed | in-scope recall (n=176) | reachable text-blob recall (n=226) | third-party providers (n=50) | unreachable / reflog (n=4) | precision | F1 | decoys (n=57) | exact timeline |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| `20261009` | 98.9% | 99.1% (224/226) | 100.0% | 100.0% | 100.0% (228/228) | 0.994 | 0 | 224/224 (100%) |
-| `1` | 100.0% | 100.0% (226/226) | 100.0% | 100.0% | 100.0% (230/230) | 1.000 | 0 | 226/226 (100%) |
-| `2` | 97.2% | 97.8% (221/226) | 100.0% | 100.0% | 100.0% (225/225) | 0.986 | 0 | 221/221 (100%) |
-| `3` | 98.3% | 98.7% (223/226) | 100.0% | 100.0% | 100.0% (227/227) | 0.991 | 0 | 223/223 (100%) |
-| `4` | 99.4% | 99.6% (225/226) | 100.0% | 100.0% | 100.0% (229/229) | 0.997 | 0 | 225/225 (100%) |
+| `20261009` | 98.3% | 98.7% (223/226) | 100.0% | 100.0% | 100.0% (227/227) | 0.991 | 0 | 223/223 (100%) |
+| `1` | 96.6% | 97.3% (220/226) | 100.0% | 100.0% | 100.0% (224/224) | 0.983 | 0 | 220/220 (100%) |
+| `2` | 94.3% | 95.6% (216/226) | 100.0% | 100.0% | 100.0% (220/220) | 0.971 | 0 | 216/216 (100%) |
+| `3` | 97.7% | 98.2% (222/226) | 100.0% | 100.0% | 100.0% (226/226) | 0.989 | 0 | 222/222 (100%) |
+| `4` | 98.9% | 99.1% (224/226) | 100.0% | 100.0% | 100.0% (228/228) | 0.994 | 0 | 224/224 (100%) |
 | `5` | 97.7% | 98.2% (222/226) | 100.0% | 100.0% | 100.0% (226/226) | 0.989 | 0 | 222/222 (100%) |
 
 ### External & real-world repositories (`swordfish v1.5.0+`)

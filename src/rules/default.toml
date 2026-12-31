@@ -412,13 +412,46 @@ keywords = ["private_key_id"]
 
 [[rules]]
 id = "database-url-password"
-description = "Database or broker connection string with embedded password"
-regex = '''(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^:/@\s'"]{1,64}:([^/@\s'"]{8,128})@[^\s'"]+'''
-entropy = 3.0
+description = "URL or connection string with embedded credentials"
+regex = '''(?i)(?:https?|ftps?|s?ftp|ssh|smtps?|ldaps?|postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|rediss?|amqps?)://[^:/@\s'"]{0,64}:([^/@\s'"]{6,128})@[a-zA-Z0-9._-]+(?::\d{1,5})?'''
+entropy = 2.5
 keywords = ["://"]
 
-[rules.allowlist]
-stopwords = ["example", "password", "changeme", "placeholder", "secret", "dummy", "${", "<"]
+[[rules.allowlists]]
+description = "Template variables and obvious placeholder passwords"
+regexes = [
+  '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
+  '''^%[A-Za-z0-9_]+%''',
+  '''^\{\{''',
+  '''^<[^>]+>$''',
+  '''^[0-9]+$''',
+  '''^\*+$''',
+  '''^(?:test_?|fake_?|dummy_?)?password$''',
+]
+stopwords = ["example", "changeme", "placeholder", "dummy", "your_", "redacted", "${", "<", "{{"]
+
+[[rules.allowlists]]
+description = "RFC 2606 example domains"
+regexTarget = "match"
+regexes = [
+  '''(?i)@(?:[a-z0-9-]+\.)?example\.(?:com|net|org)\b''',
+]
+
+[[rules]]
+id = "http-auth-header"
+description = "Hardcoded HTTP authorization or API key header"
+regex = '''(?i-u)(?:X-Auth-Token|X-Api-Key|X-Access-Token|Api-Key)\s*:\s*([A-Za-z0-9\-_.=+/]{16,200})(?:['"`\s;,]|$)'''
+entropy = 3.2
+keywords = ["x-auth-token", "x-api-key", "x-access-token", "api-key"]
+
+[[rules.allowlists]]
+description = "Placeholders and variable references"
+regexes = [
+  '''^`?\$(?:\{|\(|[A-Za-z_][A-Za-z0-9_]+)''',
+  '''^%[A-Za-z0-9_]+%''',
+  '''^[A-Za-z_.\-]+$''',
+]
+stopwords = ["example", "sample", "placeholder", "changeme", "your_", "dummy", "redacted", "xxxx", "${", "<", "{{"]
 
 [[rules]]
 id = "xml-config-secret"
@@ -437,50 +470,131 @@ regexes = [
   '''^\([A-Za-z_][A-Za-z0-9_.]*[\.,(\)]''',
   '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.)''',
   '''^[A-Za-z][A-Za-z0-9]{0,15}(?:[_.\-][A-Za-z0-9]{1,15})+=?$''',
-  '''^/(?:usr|home|etc|var|opt|tmp|bin|sbin|lib|Users|root)/''',
+  '''^/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+$''',
   '''^(?:\.{1,2}/)?(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z]{1,6}$''',
-  '''^[0-9a-f]{32,64}$''',
-  '''^(?:[A-Za-z0-9_.-]+-)?[0-9a-f]{40}$''',
+  '''^(?:[A-Za-z0-9_.-]+-)[0-9a-f]{40}$''',
   '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
   '''^pk_(?:test|live|prod)_''',
+  '''^\$(?:argon2(?:id|i|d)|2[aby]|scrypt|pbkdf2|[1568])\$''',
+  '''^`?\$(?:\([A-Za-z0-9_.-]+\)|\{[A-Za-z0-9_.-]+\}|[A-Za-z_][A-Za-z0-9_]{2,})''',
+  '''^%[A-Za-z0-9_]+%''',
 ]
 stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "<", "${"]
 
 [[rules.allowlists]]
-description = "Public key fields"
+description = "Public key and hash/checksum fields"
 regexTarget = "line"
-regexes = ['''(?i)\bpublic[_-]?key\b''']
+regexes = [
+  '''(?i)public[_-]?key''',
+  '''(?i)\b(?:cache[_-]?key|sha(?:1|256|512)|md5|checksum|digest|integrity)\b''',
+]
+
+[[rules]]
+id = "generic-password"
+description = "Hardcoded password assignment"
+regex = '''(?i-u)(?:^|[\s"'`({\[,.])(?:[a-z0-9_-]{0,32}(?:pass(?:wd|word)|pwd)[a-z0-9_-]{0,12})[\s'"]{0,2}(?:=>|:{1,2}=|=|:)[ \t]{0,3}['"`]?([0-9A-Za-z\-_.+/!@#$%^&*~]{7,128})(?:['"`\s;,)]|\\[nr]|$)'''
+entropy = 2.6
+keywords = ["pass", "pwd"]
+
+[[rules.allowlists]]
+description = "Lock files, password hashes, variable references, paths, emails and placeholders"
+paths = [
+  '''(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|poetry\.lock|Gemfile\.lock|composer\.lock)$''',
+]
+regexes = [
+  '''^\$(?:argon2(?:id|i|d)|2[aby]|scrypt|pbkdf2|[1568])\$''',
+  '''^`?\$(?:\([A-Za-z0-9_.-]+\)|\{[A-Za-z0-9_.-]+\}|[A-Za-z_][A-Za-z0-9_]{2,})''',
+  '''^%[A-Za-z0-9_]+%''',
+  '''^\{\{''',
+  '''^--[a-z][a-z0-9_-]*''',
+  '''^@[A-Za-z_][A-Za-z0-9_]*$''',
+  '''^[A-Za-z_][A-Za-z0-9_.]*!?\(''',
+  '''^\([A-Za-z_][A-Za-z0-9_.]*[\.,(\)]''',
+  '''^[A-Za-z_.\-]+\)+$''',
+  '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}(?:\.[A-Za-z_][A-Za-z0-9_]{0,38})*\.[A-Za-z_]{2,38}$''',
+  '''^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$''',
+  '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.|forms\.|models\.|django\.)''',
+  '''^/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+$''',
+  '''^(?:\.{1,2}/)?(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z]{1,6}$''',
+  '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
+  '''^[A-Za-z][A-Za-z0-9]{0,15}(?:[._-][A-Za-z0-9]{1,15})+$''',
+  '''^[A-Za-z_]+_$''',
+  '''^[A-Z][a-z]+(?:[A-Z][a-z]+){2,}$''',
+  '''^[a-z]+(?:[A-Z]+[a-z]*){2,}$''',
+  '''(?i)^(?:test_?|fake_?|dummy_?|option)pass(?:wd|word)?[0-9a-z_]{0,4}$''',
+  '''(?i)^password[0-9]?$''',
+  '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
+  '''^pk_(?:test|live|prod)_''',
+  '''^\*+$''',
+  '''^[0-9]+$''',
+]
+stopwords = [
+  "example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy",
+  "redacted", "replace_me", "todo", "<", "${", "{{", "password_must", "mustbeatleast",
+  "0123456789", "abcdefghij",
+]
+
+[[rules.allowlists]]
+description = "Non-secret password metadata fields (files, hashes, widgets, policies)"
+regexTarget = "match"
+regexes = [
+  '''(?i)(?:pass(?:wd|word)|pwd)[_-]?(?:file|path|dir|hash|digest|salt|field|input|label|prompt|confirm|reset|policy|rules|length|min|max|regex|pattern|error|msg|message|hint|help|placeholder|type|name|col|header|param|env|var|ref|form|widget|validator|encoder|hasher|strength|strategy|provider|service|manager|handler|controller|store|repo|change|forgot|recovery|expired|history|timeout|attempts|retries|count|enabled|required)\b''',
+  '''(?i)\b(?:bypass|compass|passage|passport|passenger|surpass|encompass|trespass|overpass|underpass|outpass)''',
+  '''(?i)public[_-]?key''',
+  '''(?i)=\s*(?:""|''|``)\s+''',
+]
 
 [[rules]]
 id = "generic-api-key"
 description = "Generic high-entropy secret assignment"
-regex = '''(?i-u)(?:access|auth|api|credential|creds|key|pass(?:wd|word)?|secret|token)[a-z0-9_.-]{0,20}[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\s'"`=]{0,5}([0-9a-z\-_.=+/!@#$%^&*()~]{10,200})(?:['"`\s;,]|\\[nr]|$)'''
+regex = '''(?i-u)(?:^|[\s"'`({\[,.])(?:[a-z0-9_-]{0,32}(?:access|auth|api|credential|creds|key|secret|token)[a-z0-9_-]{0,16})[\s'"]{0,2}(?:=>|:{1,2}=|=|:)[ \t]{0,3}['"`]?([0-9A-Za-z\-_.=+/!@#$%^&*~]{10,200})(?:['"`\s;,)]|\\[nr]|$)'''
 entropy = 3.5
-keywords = ["access", "auth", "api", "credential", "creds", "key", "pass", "secret", "token"]
+keywords = ["access", "auth", "api", "credential", "creds", "key", "secret", "token"]
 
 [[rules.allowlists]]
-description = "Lock files, variable references, hashes, UUIDs, public keys and obvious placeholders"
+description = "Lock files, variable references, hashes, UUIDs, paths, emails and obvious placeholders"
 paths = [
   '''(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|Cargo\.lock|go\.sum|poetry\.lock|Gemfile\.lock|composer\.lock)$''',
 ]
 regexes = [
   '''^[A-Za-z_.\-]+$''',
   '''^[A-Za-z_.\-]+\)+$''',
-  '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
   '''^[A-Za-z_][A-Za-z0-9_.]*!?\(''',
   '''^\([A-Za-z_][A-Za-z0-9_.]*[\.,(\)]''',
-  '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.)''',
+  '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
+  '''^&?[A-Za-z_][A-Za-z0-9_]{0,38}(?:\.[A-Za-z_][A-Za-z0-9_]{0,38})*\.[A-Za-z_]{2,38}$''',
+  '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.|forms\.|models\.)''',
   '''^[A-Za-z][A-Za-z0-9]{0,15}(?:[_.\-][A-Za-z0-9]{1,15})+=?$''',
-  '''^/(?:usr|home|etc|var|opt|tmp|bin|sbin|lib|Users|root)/''',
+  '''^/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]+$''',
   '''^(?:\.{1,2}/)?(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z]{1,6}$''',
-  '''^[0-9a-f]{32,64}$''',
-  '''^(?:[A-Za-z0-9_.-]+-)?[0-9a-f]{40}$''',
+  '''^(?:[A-Za-z0-9_.-]+-)[0-9a-f]{40}$''',
   '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
   '''^pk_(?:test|live|prod)_''',
+  '''^\$(?:argon2(?:id|i|d)|2[aby]|scrypt|pbkdf2|[1568])\$''',
+  '''^`?\$(?:\([A-Za-z0-9_.-]+\)|\{[A-Za-z0-9_.-]+\}|[A-Za-z_][A-Za-z0-9_]{2,})''',
+  '''^%[A-Za-z0-9_]+%''',
+  '''^\{\{''',
+  '''^--[a-z][a-z0-9_-]*''',
+  '''^@[A-Za-z_][A-Za-z0-9_]*$''',
+  '''^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$''',
+  '''^[A-Za-z0-9_]+=[A-Za-z0-9_./-]+$''',
 ]
-stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "<", "${"]
+stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "0123456789", "abcdefghij", "<", "${", "{{"]
 
 [[rules.allowlists]]
-description = "Public key fields"
+description = "Non-secret identifier names (public keys, authors, caches, hashes, AWS request IDs)"
+regexTarget = "match"
+regexes = [
+  '''(?i)public[_-]?key''',
+  '''(?i)\b(?:cache[_-]?key|primary[_-]?key|foreign[_-]?key|sort[_-]?key|idempotency[_-]?key|secret[_-]?hash|key[_-]?file|key[_-]?path|key[_-]?id|key[_-]?type|key[_-]?name|key[_-]?size|key[_-]?length|key[_-]?ring|key[_-]?store|key[_-]?vault|key[_-]?ref|key[_-]?pair|key[_-]?format|key[_-]?alg(?:orithm)?|author(?:[_-]?email|[_-]?name|[_-]?url|[_-]?id)?|authorizer|authority|auth[_-]?user[_-]?model|auth[_-]?backend|auth[_-]?method|auth[_-]?type|auth[_-]?url|auth[_-]?uri|auth[_-]?host|auth[_-]?domain|auth[_-]?provider|auth[_-]?scheme|access[_-]?log|access[_-]?control|access[_-]?mode|access[_-]?type|api[_-]?url|api[_-]?uri|api[_-]?host|api[_-]?endpoint|api[_-]?version|api[_-]?path|api[_-]?base|api[_-]?doc|x-amz-apigw-id|x-amz-request-id|x-amz-id-2|token[_-]?type|token[_-]?url|token[_-]?uri|token[_-]?endpoint|token[_-]?issuer|token[_-]?name|token[_-]?header|token[_-]?format|token[_-]?prefix|token[_-]?file|token[_-]?path|sha(?:1|256|512)|md5|checksum|digest|integrity|etag|fingerprint)''',
+  '''(?i)\b(?:monkey|hotkey|donkey|turkey|jockey|hockey|keyboard|keyframe|keystone|keyword|keypad|keychain|keyspace|keymap|bypass|compass)''',
+  '''(?i)=\s*(?:""|''|``)\s+''',
+]
+
+[[rules.allowlists]]
+description = "Public key and content-hash lines"
 regexTarget = "line"
-regexes = ['''(?i)\bpublic[_-]?key\b''']
+regexes = [
+  '''(?i)public[_-]?key''',
+  '''(?i)\b(?:sha256|sha512|sha1|md5|checksum|digest|integrity|cache[_-]?key)\b''',
+]

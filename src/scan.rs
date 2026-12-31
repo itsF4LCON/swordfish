@@ -535,7 +535,8 @@ fn append_commit_message_findings(
                 .into_iter()
                 .filter(|h| {
                     let r = &rules.rules[h.rule];
-                    r.path.is_none() && r.id != "generic-api-key"
+                    r.path.is_none()
+                        && !matches!(r.id.as_str(), "generic-api-key" | "generic-password")
                 })
                 .collect();
             (!filtered.is_empty()).then_some((ci, filtered))
