@@ -290,10 +290,16 @@ fn collect_files(dir: &Path, out: &mut Vec<PathBuf>, warnings: &mut Vec<String>)
                 continue;
             }
         };
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
-        if path.is_dir() {
+        if ft.is_dir() {
             collect_files(&path, out, warnings);
-        } else if path.is_file() {
+        } else if ft.is_file() {
             out.push(path);
         }
     }

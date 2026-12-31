@@ -166,28 +166,38 @@ fn verify_paired_aws(
     sts_base: &str,
 ) {
     let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let mut used_secrets: std::collections::HashSet<usize> = std::collections::HashSet::new();
     for (i, akid) in findings.iter().enumerate() {
         if rules.rules[akid.rule].id != "aws-access-key-id" {
             continue;
         }
-        let akid_paths: Vec<&str> = akid
+        let akid_locs: Vec<(&str, u32)> = akid
             .locations
             .iter()
-            .filter_map(|l| l.path.as_deref())
+            .filter_map(|l| l.path.as_deref().map(|p| (p, l.line)))
             .collect();
+        let mut best: Option<(u32, usize)> = None;
         for (j, sec) in findings.iter().enumerate() {
-            if rules.rules[sec.rule].id != "aws-secret-access-key" {
+            if used_secrets.contains(&j) || rules.rules[sec.rule].id != "aws-secret-access-key" {
                 continue;
             }
-            let shares_path = sec
-                .locations
-                .iter()
-                .filter_map(|l| l.path.as_deref())
-                .any(|p| akid_paths.contains(&p));
-            if shares_path {
-                pairs.push((i, j));
-                break;
+            for loc in &sec.locations {
+                let Some(p) = loc.path.as_deref() else {
+                    continue;
+                };
+                for &(ap, al) in &akid_locs {
+                    if ap == p {
+                        let dist = al.abs_diff(loc.line);
+                        if best.is_none_or(|(bd, _)| dist < bd) {
+                            best = Some((dist, j));
+                        }
+                    }
+                }
             }
+        }
+        if let Some((_, j)) = best {
+            used_secrets.insert(j);
+            pairs.push((i, j));
         }
     }
 

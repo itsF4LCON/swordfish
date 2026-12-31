@@ -83,6 +83,7 @@ impl Detector {
         }
         let mut hits = self.scan_raw(data);
         self.scan_aws_proximity(data, &mut hits);
+        self.scan_jwk_private_keys(data, &mut hits);
         self.scan_k8s_base64(data, &mut hits);
         BlobScan::Hits(hits)
     }
@@ -107,6 +108,7 @@ impl Detector {
     fn scan_text_into(&self, data: &[u8], out: &mut Vec<RawHit>) {
         let mut sub = self.scan_raw(data);
         self.scan_aws_proximity(data, &mut sub);
+        self.scan_jwk_private_keys(data, &mut sub);
         self.scan_k8s_base64(data, &mut sub);
         for h in sub {
             if !out.iter().any(|existing| existing.secret == h.secret) {
@@ -240,7 +242,7 @@ impl Detector {
                 let whole = caps.get(0).expect("group 0 always matches");
                 let secret = match rule.secret_group {
                     Some(g) => caps.get(g),
-                    None => caps.get(1).or(Some(whole)),
+                    None => (1..caps.len()).find_map(|g| caps.get(g)).or(Some(whole)),
                 };
                 let Some(secret) = secret else { continue };
                 if secret.is_empty() {
@@ -260,6 +262,20 @@ impl Detector {
                     }
                 }
                 let whole_bytes = whole.as_bytes();
+                match rule.id.as_str() {
+                    "private-key" if !is_valid_pem_private_key(value) => continue,
+                    "http-basic-auth" if !is_valid_http_basic_auth(value) => continue,
+                    "generic-api-key" | "generic-password"
+                        if is_generic_false_positive(
+                            value,
+                            whole_bytes,
+                            span.start.saturating_sub(whole.start()),
+                        ) =>
+                    {
+                        continue;
+                    }
+                    _ => {}
+                }
                 let pre_allowlisted = rule
                     .allowlists
                     .iter()
@@ -362,6 +378,92 @@ impl Detector {
                         line: ln,
                     });
                 }
+            }
+        }
+    }
+
+    /// Detect JSON Web Key (JWK) private keys: JSON objects declaring `"kty"`
+    /// (`RSA`, `EC`, `OKP`, `oct`) alongside a high-entropy private parameter (`"d"` or `"k"`).
+    /// Public JWKs (only `n`/`e` or `x`/`y`) are ignored.
+    fn scan_jwk_private_keys(&self, data: &[u8], hits: &mut Vec<RawHit>) {
+        let Some(jwk_rule) = self
+            .rules
+            .rules
+            .iter()
+            .position(|r| r.id == "jwk-private-key")
+        else {
+            return;
+        };
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        if !text.contains("\"kty\"") {
+            return;
+        }
+        let lines: Vec<&str> = text.lines().collect();
+        let mut kty_lines: Vec<(usize, bool)> = Vec::new(); // (line_idx, is_oct)
+        for (i, line) in lines.iter().enumerate() {
+            if !line.contains("\"kty\"") {
+                continue;
+            }
+            if line.contains("\"RSA\"") || line.contains("\"EC\"") || line.contains("\"OKP\"") {
+                kty_lines.push((i, false));
+            } else if line.contains("\"oct\"") {
+                kty_lines.push((i, true));
+            }
+        }
+        if kty_lines.is_empty() {
+            return;
+        }
+        for (i, line) in lines.iter().enumerate() {
+            let near_asym = kty_lines
+                .iter()
+                .any(|&(k, is_oct)| !is_oct && k.abs_diff(i) <= 20);
+            let near_oct = kty_lines
+                .iter()
+                .any(|&(k, is_oct)| is_oct && k.abs_diff(i) <= 10);
+            if !near_asym && !near_oct {
+                continue;
+            }
+            if is_inline_ignored(line.as_bytes()) {
+                continue;
+            }
+            let field_key = if near_asym && line.contains("\"d\"") {
+                "\"d\""
+            } else if near_oct && line.contains("\"k\"") {
+                "\"k\""
+            } else {
+                continue;
+            };
+            let Some(val) = extract_json_string_field(line, field_key) else {
+                continue;
+            };
+            if val.len() < 24
+                || val.len() > 4096
+                || !val.bytes().all(|b| {
+                    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'+' | b'/' | b'=')
+                })
+            {
+                continue;
+            }
+            let bytes = val.as_bytes();
+            if shannon(bytes) <= 3.5 {
+                continue;
+            }
+            if hits.iter().any(|h| h.secret == bytes) {
+                continue;
+            }
+            let allowlisted = self.rules.rules[jwk_rule]
+                .allowlists
+                .iter()
+                .chain(&self.rules.global)
+                .any(|a| a.allows_content(bytes, line.as_bytes(), line.as_bytes()));
+            if !allowlisted {
+                hits.push(RawHit {
+                    rule: jwk_rule,
+                    secret: bytes.to_vec(),
+                    line: (i + 1) as u32,
+                });
             }
         }
     }
@@ -473,6 +575,264 @@ fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Validate a PEM private key match:
+/// - rejects documentation ellipses (`...`)
+/// - rejects matches bridging across multiple `-----BEGIN` / `-----END` headers
+/// - requires at least 64 Base64 body characters outside PEM metadata header lines
+fn is_valid_pem_private_key(pem: &[u8]) -> bool {
+    if pem.windows(3).any(|w| w == b"...") {
+        return false;
+    }
+    let Some(header_end_rel) = pem.get(5..).and_then(|rest| {
+        rest.windows(5)
+            .position(|w| w == b"-----")
+            .map(|p| 5 + p + 5)
+    }) else {
+        return false;
+    };
+    let Some(footer_start) = pem.windows(8).rposition(|w| w == b"-----END") else {
+        return false;
+    };
+    if footer_start <= header_end_rel {
+        return false;
+    }
+    let body = &pem[header_end_rel..footer_start];
+    if body.windows(10).any(|w| w == b"-----BEGIN") || body.windows(8).any(|w| w == b"-----END") {
+        return false;
+    }
+    let mut b64_chars = 0usize;
+    let Ok(body_str) = std::str::from_utf8(body) else {
+        return false;
+    };
+    for raw_line in body_str.split('\n') {
+        // Handle JSON-escaped `\n` embedded PEM blocks as well as real newlines
+        for sub in raw_line.split("\\n") {
+            let trimmed = sub.trim();
+            if trimmed.starts_with("Proc-Type:")
+                || trimmed.starts_with("DEK-Info:")
+                || trimmed.starts_with("Version:")
+                || trimmed.starts_with("Comment:")
+                || trimmed.starts_with("Hash:")
+                || trimmed.starts_with("Charset:")
+            {
+                continue;
+            }
+            b64_chars += trimmed
+                .bytes()
+                .filter(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/' | b'='))
+                .count();
+            if b64_chars >= 64 {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Validate a Base64-encoded HTTP Basic Auth credential (`Basic <base64>`):
+/// must decode to printable ASCII `user:pass` with non-empty user and non-placeholder password.
+fn is_valid_http_basic_auth(token: &[u8]) -> bool {
+    if token.len() < 8 || token.len() > 512 {
+        return false;
+    }
+    let Some(decoded) = decode_base64(token) else {
+        return false;
+    };
+    if decoded.len() < 5 || decoded.len() > 512 {
+        return false;
+    }
+    if !decoded.iter().all(|&b| (0x20..=0x7e).contains(&b)) {
+        return false;
+    }
+    let Ok(s) = std::str::from_utf8(&decoded) else {
+        return false;
+    };
+    let Some((user, pass)) = s.split_once(':') else {
+        return false;
+    };
+    if user.is_empty()
+        || user.len() > 128
+        || user.bytes().any(|b| b.is_ascii_whitespace())
+        || pass.len() < 3
+    {
+        return false;
+    }
+    let low_pass = pass.to_ascii_lowercase();
+    for bad in [
+        "${",
+        "{{",
+        "<",
+        ">",
+        "example",
+        "changeme",
+        "placeholder",
+        "your_",
+        "redacted",
+        "xxxx",
+        "dummy",
+    ] {
+        if low_pass.contains(bad) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Filter common non-secret code patterns from generic assignment rules:
+/// - ellipsis placeholders (`...`)
+/// - self-referential key=value (`passwordValue = "passwordValue"`)
+/// - unquoted camelCase / PascalCase variable & type names (`password: newPassword`,
+///   `class PasswordView : CredentialView`) and language keywords
+fn is_generic_false_positive(value: &[u8], whole: &[u8], val_offset: usize) -> bool {
+    if value.windows(3).any(|w| w == b"...") {
+        return true;
+    }
+    // Extract LHS identifier from `whole[..val_offset]` before the assignment operator
+    let prefix = &whole[..val_offset.min(whole.len())];
+    if let Some(lhs) = extract_lhs_ident(prefix) {
+        if lhs.eq_ignore_ascii_case(value) {
+            return true;
+        }
+    }
+    let is_quoted = val_offset > 0
+        && matches!(
+            whole.get(val_offset - 1).copied(),
+            Some(b'\'' | b'"' | b'`')
+        );
+    if !is_quoted {
+        if let Ok(s) = std::str::from_utf8(value) {
+            if is_unquoted_code_ident(s) {
+                return true;
+            }
+            if matches!(
+                s.to_ascii_lowercase().as_str(),
+                "function"
+                    | "undefined"
+                    | "boolean"
+                    | "string"
+                    | "number"
+                    | "object"
+                    | "interface"
+                    | "default"
+                    | "nullable"
+                    | "optional"
+                    | "required"
+                    | "readonly"
+                    | "abstract"
+                    | "virtual"
+                    | "override"
+                    | "private"
+                    | "protected"
+                    | "public"
+                    | "static"
+                    | "return"
+                    | "import"
+                    | "export"
+                    | "whatever"
+            ) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn extract_lhs_ident(prefix: &[u8]) -> Option<&[u8]> {
+    // Walk backwards past spaces, quotes, assignment operators, brackets to find the identifier token
+    let mut end = prefix.len();
+    while end > 0
+        && matches!(
+            prefix[end - 1],
+            b' ' | b'\t' | b'\'' | b'"' | b'`' | b'=' | b':' | b'>' | b'+' | b']'
+        )
+    {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0
+        && (prefix[start - 1].is_ascii_alphanumeric() || matches!(prefix[start - 1], b'_' | b'-'))
+    {
+        start -= 1;
+    }
+    (end > start).then_some(&prefix[start..end])
+}
+
+/// Returns true for unquoted `camelCase` (`newPassword`, `testLDAPPassword`),
+/// `PascalCase` (`CredentialView`, `EncodingAESKey`), or `snake_case` (`raw_password`,
+/// `friendly_token`, `d3_map_keys`) code identifiers.
+fn is_unquoted_code_ident(s: &str) -> bool {
+    let bytes = s.as_bytes();
+    if bytes.len() < 5 {
+        return false;
+    }
+    // Unquoted snake_case identifier (e.g. raw_password, friendly_token, d3_map_keys)
+    if bytes.contains(&b'_')
+        && bytes[0].is_ascii_lowercase()
+        && bytes
+            .iter()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'_')
+        && s.split('_')
+            .filter(|seg| !seg.is_empty())
+            .any(|seg| seg.len() >= 3 && seg.bytes().all(|b| b.is_ascii_lowercase()))
+    {
+        return true;
+    }
+    if !bytes.iter().all(u8::is_ascii_alphabetic) {
+        return false;
+    }
+    // camelCase / PascalCase with optional internal acronym (e.g. testLDAPPassword, EncodingAESKey)
+    let mut humps = 0usize;
+    let mut long_lower_humps = 0usize;
+    let mut i = 0;
+    if bytes[0].is_ascii_lowercase() {
+        let mut lower = 0;
+        while i < bytes.len() && bytes[i].is_ascii_lowercase() {
+            lower += 1;
+            i += 1;
+        }
+        if lower < 2 || i == bytes.len() {
+            return false;
+        }
+        humps += 1;
+        if lower >= 2 {
+            long_lower_humps += 1;
+        }
+    }
+    while i < bytes.len() {
+        let mut upper = 0;
+        while i < bytes.len() && bytes[i].is_ascii_uppercase() {
+            upper += 1;
+            i += 1;
+        }
+        let mut lower = 0;
+        while i < bytes.len() && bytes[i].is_ascii_lowercase() {
+            lower += 1;
+            i += 1;
+        }
+        if upper == 0 || lower == 0 {
+            return false;
+        }
+        if upper > 6 {
+            return false;
+        }
+        humps += 1;
+        if lower >= 2 {
+            long_lower_humps += 1;
+        }
+    }
+    humps >= 2 && long_lower_humps >= 1
+}
+
+fn extract_json_string_field<'a>(line: &'a str, key_quoted: &str) -> Option<&'a str> {
+    let idx = line.find(key_quoted)?;
+    let rest = &line[idx + key_quoted.len()..];
+    let rest = rest.trim_start();
+    let rest = rest.strip_prefix(':')?.trim_start();
+    let rest = rest.strip_prefix('"')?;
+    let end = rest.find('"')?;
+    Some(&rest[..end])
 }
 
 pub fn is_binary(data: &[u8]) -> bool {
@@ -892,5 +1252,173 @@ mod tests {
             panic!("expected hits in .zip");
         };
         assert_eq!(d.rules().rules[zip_hits[0].rule].id, "aws-access-key-id");
+    }
+
+    #[test]
+    fn detects_v17_http_auth_ntlm_der_jwk_sql_and_providers() {
+        let d = Detector::new(RuleSet::builtin());
+
+        // 1. Valid HTTP Basic Auth (decodes to "alice:s3cr3tPass!")
+        let basic_ok = "Authorization: Basic YWxpY2U6czNjcjN0UGFzcyE=\n";
+        assert!(
+            hits(&d, basic_ok)
+                .iter()
+                .any(|(r, _, _)| r == "http-basic-auth"),
+            "{:?}",
+            hits(&d, basic_ok)
+        );
+        // Invalid Basic Auth (decodes to non-colon text or placeholder) must NOT fire
+        assert!(hits(&d, "Basic dGhpcyBpcyBub3QgYSBjcmVkZW50aWFs\n").is_empty());
+        assert!(hits(&d, "Basic YWxpY2U6Y2hhbmdlbWU=\n").is_empty());
+
+        // 2. HTTP Bearer Auth
+        let bearer_ok =
+            "headers = {\"Authorization\": \"Bearer eW91J3JlIG5vdCBzdXBwb3NlZCB0byBkZWNvZGU=\"}\n";
+        assert!(
+            hits(&d, bearer_ok)
+                .iter()
+                .any(|(r, _, _)| r == "http-bearer-auth"),
+            "{:?}",
+            hits(&d, bearer_ok)
+        );
+        assert!(hits(&d, "Authorization: Bearer ${API_TOKEN}\n").is_empty());
+
+        // 3. NTLM Type 2/3 blobs (Type 1 negotiation excluded)
+        let ntlm = format!(
+            "Authorization: NTLM {}{}\n",
+            "TlRMTVNTUAADAAAAGAAYAEAAAAAYABgAWAAAAAAAAABw",
+            "AAAACAAIAHAAAAALAAsAeAAAAAAAAAAAAAAAhoIBAFpk"
+        );
+        assert!(
+            hits(&d, &ntlm)
+                .iter()
+                .any(|(r, _, _)| r == "ntlm-auth-token"),
+            "{:?}",
+            hits(&d, &ntlm)
+        );
+        assert!(hits(
+            &d,
+            "NTLM TlRMTVNTUAABAAAAB4IIogAAAAAAAAAAAAAAAAAAAAAGAbEdAAAADw==\n"
+        )
+        .is_empty());
+
+        // 4. Raw Base64 DER private key (must NOT flag public keys)
+        let der = format!(
+            "options.ClientSecret = \"MIIEpAIBAAKCAQEA{}\"\n",
+            "4qTrblG1QjselyiQQnMnyjJHH2h/mxCOYYmyJbxv+OWAjKr+ZnAamRegZSC7YJ2NxnUCNsco"
+        );
+        assert!(
+            hits(&d, &der)
+                .iter()
+                .any(|(r, _, _)| r == "private-key-der"),
+            "{:?}",
+            hits(&d, &der)
+        );
+        let pub_der = format!(
+            "public_key = \"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA{}\"\n",
+            "4qTrblG1QjselyiQQnMnyjJHH2h/mxCOYYmyJbxv+OWAjKr+ZnAamRegZSC7YJ2NxnUCNsco"
+        );
+        assert!(hits(&d, &pub_der).is_empty(), "{:?}", hits(&d, &pub_der));
+
+        // 5. JWK Private Key (multi-line & compact) vs Public JWK
+        let jwk_priv = "{\n  \"kty\": \"EC\",\n  \"crv\": \"P-256\",\n  \"x\": \"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\n  \"d\": \"jpsQnnGQmL-YBIffH1136cspYG6-0iY7X1fCE9-E9LI\"\n}\n";
+        assert!(
+            hits(&d, jwk_priv)
+                .iter()
+                .any(|(r, _, _)| r == "jwk-private-key"),
+            "{:?}",
+            hits(&d, jwk_priv)
+        );
+        let jwk_pub = "{\n  \"kty\": \"EC\",\n  \"crv\": \"P-256\",\n  \"x\": \"f83OJ3D2xF1Bg8vub9tLe1gHMzV76e8Tus9uPHvRVEU\",\n  \"y\": \"x_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0\"\n}\n";
+        assert!(hits(&d, jwk_pub).is_empty(), "{:?}", hits(&d, jwk_pub));
+
+        // 6. PEM validator rejects ellipsis doc snippets & does not bridge across placeholders
+        let pem_doc = format!(
+            "\"private_key\": \"-----BEGIN RSA {k}-----...-----END RSA {k}-----\"\n",
+            k = "PRIVATE KEY"
+        );
+        assert!(hits(&d, &pem_doc).is_empty(), "{:?}", hits(&d, &pem_doc));
+
+        // 7. SQL/CLI/setter passwords & C prototype rejection
+        assert!(hits(&d, "CREATE USER app PASSWORD 's3cr3t_db_pw';\n")
+            .iter()
+            .any(|(r, _, _)| r == "sql-cli-password"));
+        assert!(hits(&d, "dataSource.setPassword(\"k9Vm3Lp2Qx7!\");\n")
+            .iter()
+            .any(|(r, _, _)| r == "sql-cli-password"));
+        assert!(hits(
+            &d,
+            "CURLcode curl_easy_setopt(CURL *handle, CURLOPT_PASSWORD, char *pwd);\n"
+        )
+        .is_empty());
+
+        // 8. Aligned structs, bracketed keys, query params, and code-identifier filtering
+        assert!(!hits(
+            &d,
+            "HMACSecret:       \"rLABDrx87et5KvRHVUgTm3pezWWd8LMN\",\n"
+        )
+        .is_empty());
+        assert!(!hits(&d, "app.config[\"API_TOKEN\"] = \"a9f4-f152e97ad808\"\n").is_empty());
+        assert!(!hits(
+            &d,
+            "https://example.internal/cb?secret=5ZH7Y5CTFWOXN7EOLGBM\n"
+        )
+        .is_empty());
+        assert!(!hits(&d, "ADMIN_PASS=\"P7Qgkx1C/HWuKookNPo+rBomp4mUYvE1=\"\n").is_empty());
+        assert!(!hits(&d, "SECRET_KEY = \"A@(kyyCdm%1XUc(F\"\n").is_empty());
+
+        for non_secret in [
+            "final String passwordValue = \"passwordValue\";\n",
+            "return Post(path, { password: newPassword });\n",
+            "class PasswordView : CredentialView {\n",
+            "self.password = raw_password\n",
+            "key: JSONOutputType,\n",
+            "\"SourceKeyMaterialId\": \"1c6be7ddbac6eef27907413567cad8c810e2883dc8a7534067a82ee1142fc1e6\"\n",
+            "final UserCredentialVersion userCredential = (UserCredentialVersion) credential;\n",
+            "Helix_JobToken: $(Helix_JobToken)\n",
+        ] {
+            assert!(
+                hits(&d, non_secret).is_empty(),
+                "unexpected FP on {non_secret:?}: {:?}",
+                hits(&d, non_secret)
+            );
+        }
+
+        // 9. New prefixed cloud & AI providers
+        for (rule_id, tok) in [
+            (
+                "stripe-webhook-secret",
+                format!("whsec_{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56"),
+            ),
+            (
+                "openrouter-api-key",
+                format!(
+                    "sk-or-v1-{}{}",
+                    "a1b2c3d4e5f60718293a4b5c6d7e8f90", "09f8e7d6c5b4a39281706f5e4d3c2b1a"
+                ),
+            ),
+            (
+                "sonarqube-token",
+                format!("squ_{}", "a1b2c3d4e5f60718293a4b5c6d7e8f9012345678"),
+            ),
+            (
+                "newrelic-api-key",
+                format!("NRAK-{}", "AB12CD34EF56GH78IJ90KL12MN3"),
+            ),
+            (
+                "alibaba-access-key",
+                format!("LTAI{}", "Ab12Cd34Ef56Gh78Ij90"),
+            ),
+            (
+                "wandb-api-key",
+                format!("wandb_v1_{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90"),
+            ),
+        ] {
+            let found = hits(&d, &format!("k = \"{tok}\"\n"));
+            assert!(
+                found.iter().any(|(r, _, _)| r == rule_id),
+                "expected {rule_id} on {tok}, got {found:?}"
+            );
+        }
     }
 }

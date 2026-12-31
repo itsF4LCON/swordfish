@@ -61,19 +61,28 @@ pub fn compute_severity(
         rule_id,
         "aws-access-key-id"
             | "aws-secret-access-key"
+            | "aws-session-token"
             | "gcp-service-account-key"
+            | "gcp-oauth-token"
             | "azure-storage-key"
+            | "azure-sas-token"
+            | "azure-ad-client-secret"
             | "github-token"
             | "github-fine-grained-pat"
             | "gitlab-pat"
             | "stripe-secret-key"
+            | "stripe-webhook-secret"
             | "openai-api-key"
             | "anthropic-api-key"
             | "private-key"
+            | "private-key-der"
+            | "jwk-private-key"
             | "database-url-password"
             | "hashicorp-vault-token"
             | "onepassword-service-token"
             | "cloudflare-api-token"
+            | "alibaba-access-key"
+            | "tencent-secret-id"
     );
 
     match status {
@@ -140,7 +149,11 @@ pub fn is_private_key_secret(secret: &[u8]) -> bool {
 pub fn revoke_url_for(rule_id: &str) -> Option<&'static str> {
     let norm = rule_id.to_ascii_lowercase().replace(['_', ' '], "-");
     match norm.as_str() {
-        "aws-access-key-id" | "aws-secret-access-key" | "aws" | "aws-access-token" => {
+        "aws-access-key-id"
+        | "aws-secret-access-key"
+        | "aws-session-token"
+        | "aws"
+        | "aws-access-token" => {
             Some("https://console.aws.amazon.com/iam/home#/security_credentials")
         }
         "github-token"
@@ -158,12 +171,15 @@ pub fn revoke_url_for(rule_id: &str) -> Option<&'static str> {
         | "slack-bot-token"
         | "slack-user-token"
         | "slack-app-token" => Some("https://api.slack.com/apps"),
-        "stripe-secret-key" | "stripe" | "stripe-access-token" => {
+        "stripe-secret-key" | "stripe-webhook-secret" | "stripe" | "stripe-access-token" => {
             Some("https://dashboard.stripe.com/apikeys")
         }
-        "google-api-key" | "gcp-service-account-key" | "gcp" | "gcp-api-key" => {
-            Some("https://console.cloud.google.com/apis/credentials")
-        }
+        "google-api-key"
+        | "gcp-service-account-key"
+        | "gcp-oauth-token"
+        | "firebase-fcm-key"
+        | "gcp"
+        | "gcp-api-key" => Some("https://console.cloud.google.com/apis/credentials"),
         "openai-api-key" | "openai" => Some("https://platform.openai.com/api-keys"),
         "anthropic-api-key" | "anthropic" => Some("https://console.anthropic.com/settings/keys"),
         "sendgrid-api-key" | "sendgrid" | "sendgrid-api-token" => {
@@ -197,7 +213,7 @@ pub fn revoke_url_for(rule_id: &str) -> Option<&'static str> {
         "postman-api-key" | "postman" | "postman-api-token" => {
             Some("https://go.postman.co/settings/me/api-keys")
         }
-        "discord-webhook-url" | "discord" | "discord-webhook" => {
+        "discord-webhook-url" | "discord-bot-token" | "discord" | "discord-webhook" => {
             Some("https://discord.com/developers/applications")
         }
         "crates-io-token" | "crates-io" => Some("https://crates.io/settings/tokens"),
@@ -245,7 +261,23 @@ pub fn revoke_url_for(rule_id: &str) -> Option<&'static str> {
         }
         "notion-api-token" | "notion" => Some("https://www.notion.so/profile/integrations"),
         "figma-pat" | "figma" => Some("https://www.figma.com/developers/api#access-tokens"),
-        "azure-storage-key" | "azure" => Some("https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Storage%2FStorageAccounts"),
+        "azure-storage-key" | "azure-sas-token" | "azure-ad-client-secret" | "azure" => Some("https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Storage%2FStorageAccounts"),
+        "bitbucket-app-password" | "bitbucket" => {
+            Some("https://bitbucket.org/account/settings/app-passwords/")
+        }
+        "dropbox-access-token" | "dropbox" => Some("https://www.dropbox.com/developers/apps"),
+        "hubspot-api-key" | "hubspot" => Some("https://app.hubspot.com/private-apps/"),
+        "airtable-pat" | "airtable" => Some("https://airtable.com/create/tokens"),
+        "buildkite-token" | "buildkite" => Some("https://buildkite.com/user/api-access-tokens"),
+        "newrelic-api-key" | "newrelic" => Some("https://one.newrelic.com/api-keys"),
+        "dynatrace-api-token" | "dynatrace" => Some("https://www.dynatrace.com/support/help/dynatrace-api/basics/dynatrace-api-authentication"),
+        "sonarqube-token" | "sonarqube" => Some("https://docs.sonarsource.com/sonarqube/latest/user-guide/managing-tokens/"),
+        "openrouter-api-key" | "openrouter" => Some("https://openrouter.ai/settings/keys"),
+        "fireworks-api-key" | "fireworks" => Some("https://fireworks.ai/account/api-keys"),
+        "wandb-api-key" | "wandb" => Some("https://wandb.ai/authorize"),
+        "elevenlabs-api-key" | "elevenlabs" => Some("https://elevenlabs.io/app/settings/api-keys"),
+        "alibaba-access-key" | "alibaba" => Some("https://ram.console.aliyun.com/manage/ak"),
+        "tencent-secret-id" | "tencent" => Some("https://console.cloud.tencent.com/cam/capi"),
         _ => None,
     }
 }

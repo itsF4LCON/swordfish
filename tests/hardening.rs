@@ -501,3 +501,65 @@ fn purge_command_covers_commit_messages_and_multiline_private_keys() {
         );
     }
 }
+
+#[test]
+fn trace_sarif_rejects_path_traversal_outside_repo_workdir() {
+    let parent = tempfile::tempdir().unwrap();
+    let outside = parent.path().join("outside.env");
+    let outside_secret = github_token();
+    std::fs::write(&outside, format!("GITHUB_TOKEN={outside_secret}\n")).unwrap();
+
+    let repo_dir = parent.path().join("repo");
+    std::fs::create_dir_all(&repo_dir).unwrap();
+    let _repo = gix::init(&repo_dir).unwrap();
+
+    // Malicious SARIF pointing via `../outside.env` and absolute `file://` URI
+    let abs_uri = format!(
+        "file://{}",
+        outside
+            .canonicalize()
+            .unwrap()
+            .display()
+            .to_string()
+            .replace('\\', "/")
+    );
+    let sarif = serde_json::json!({
+        "version": "2.1.0",
+        "runs": [{
+            "results": [
+                {
+                    "ruleId": "github-token",
+                    "locations": [{
+                        "physicalLocation": {
+                            "artifactLocation": { "uri": "../outside.env" },
+                            "region": { "startLine": 1 }
+                        }
+                    }]
+                },
+                {
+                    "ruleId": "github-token",
+                    "locations": [{
+                        "physicalLocation": {
+                            "artifactLocation": { "uri": abs_uri },
+                            "region": { "startLine": 1 }
+                        }
+                    }]
+                }
+            ]
+        }]
+    })
+    .to_string();
+
+    let parsed = swordfish_git::trace::parse_targets(
+        &sarif,
+        swordfish_git::TraceFormat::Sarif,
+        Some(&repo_dir),
+    )
+    .unwrap();
+    assert!(
+        parsed.targets.is_empty(),
+        "SARIF path traversal must never read files outside repo workdir: {:?}",
+        parsed.targets
+    );
+    assert_eq!(parsed.skipped_untraceable, 2);
+}

@@ -1023,14 +1023,33 @@ fn parse_sarif(trimmed: &str, repo_workdir: Option<&Path>) -> Result<ParsedTarge
                                 .and_then(Value::as_u64),
                         ) {
                             let rel = uri.strip_prefix("file://").unwrap_or(uri);
-                            let full = dir.join(rel);
-                            if let Ok(bytes) = std::fs::read(&full) {
-                                let det = detector
-                                    .get_or_insert_with(|| Detector::new(RuleSet::builtin()));
-                                if let BlobScan::Hits(hits) = det.scan(&bytes) {
-                                    for h in hits {
-                                        if h.line as u64 == start_line {
-                                            recovered.push(h.secret);
+                            let rel_path = Path::new(rel);
+                            if rel_path.is_absolute()
+                                || rel_path.components().any(|c| {
+                                    matches!(
+                                        c,
+                                        std::path::Component::ParentDir
+                                            | std::path::Component::RootDir
+                                            | std::path::Component::Prefix(_)
+                                    )
+                                })
+                            {
+                                continue;
+                            }
+                            if let (Ok(canon_dir), Ok(canon_full)) =
+                                (dir.canonicalize(), dir.join(rel_path).canonicalize())
+                            {
+                                if !canon_full.starts_with(&canon_dir) {
+                                    continue;
+                                }
+                                if let Ok(bytes) = std::fs::read(&canon_full) {
+                                    let det = detector
+                                        .get_or_insert_with(|| Detector::new(RuleSet::builtin()));
+                                    if let BlobScan::Hits(hits) = det.scan(&bytes) {
+                                        for h in hits {
+                                            if h.line as u64 == start_line {
+                                                recovered.push(h.secret);
+                                            }
                                         }
                                     }
                                 }

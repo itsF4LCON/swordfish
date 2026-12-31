@@ -107,7 +107,7 @@ Exit codes: **0** no findings, **1** findings, **2** error.
 
 Key options:
 - `--format`: `pretty` (default), `json` (schema v1), `html` (self-contained offline timeline with CSV/JSON export), or `sarif` (SARIF 2.1.0 for GitHub Code Scanning).
-- `--rules FILE`: extend or override the 63 built-in rules ([docs/RULES.md](docs/RULES.md)).
+- `--rules FILE`: extend or override the 95 built-in rules ([docs/RULES.md](docs/RULES.md)).
 - `--staged` / `--dir`: fast pre-commit index scan or plain directory scan.
 - `--baseline FILE`: suppress acknowledged SHA-256 fingerprints (JSON report, TOML, or line-delimited).
 - `--no-config` / `--trust-repo-config`: `.swordfish.toml` is ignored automatically in CI unless `--trust-repo-config` is explicitly passed.
@@ -143,30 +143,35 @@ annotates removal commits with `"Rotate this key"`.
 - **Third-party labeled head-to-head (Samsung CredData, 50 repos / 1,995 files):**
   Evaluated across 50 pinned open-source repositories (25 dev + 25 **unseen
   held-out**, 2,879 labeled true secrets, 8,067 labeled false positives) in
-  offline default mode. **Betterleaks 2.0.3** leads on raw recall (`45.2%`,
-  `0.515` strict F1, `59.8%` strict precision, `1.63 s`); **swordfish 1.6.1**
-  ranks **#2 on F1 and #1 on speed** (`0.66 s` — 5.9× faster than Gitleaks,
-  `27.4%` recall, `77.7%` labeled / `72.3%` strict precision, `0.397` strict
-  F1), ahead of **Gitleaks 8.30.1** (`19.9%` recall, `77.6%` strict precision,
-  `0.316` strict F1, `3.91 s`) on both the dev and unseen held-out splits, and
-  **#1 on Private Key / JWK recall** (`89.4%`). **Kingfisher 2.25.0** (`91.0%`
+  offline default mode. **swordfish 1.7.0** (local `--release` build) ranks
+  **#1 on Overall Recall (`46.5%`), High-Signal Recall (`59.8%`), Labeled F1
+  (`0.606`), Strict F1 (`0.573`), and Speed (`0.38 s` — 4.3× faster than
+  Betterleaks, 10.3× faster than Gitleaks)**, with **`87.0%` labeled / `74.4%`
+  strict precision** (`201` labeled FPs vs Betterleaks's `715`). On the
+  **unseen held-out split** (never inspected during tuning), swordfish scores
+  `44.7%` recall, `83.5%` labeled / `65.7%` strict precision, and `0.532`
+  strict F1 — ahead of **Betterleaks 2.0.3** (`40.7%` recall, `50.1%` strict
+  precision, `0.449` strict F1) and **Gitleaks 8.30.1** (`14.9%` recall,
+  `84.6%` strict precision, `0.253` strict F1). **Kingfisher 2.25.0** (`91.0%`
   labeled precision) and **TruffleHog 3.101.0** focus on live provider
-  verification (disabled offline). Full split tables, per-category breakdowns,
-  and pinned commits are in [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md).
-  Pair `betterleaks` or `trufflehog` with `swordfish trace` for maximum
-  coverage plus full git-DAG timeline forensics.
+  verification (disabled offline), while Betterleaks/Gitleaks still lead on
+  long-tail `API Key / Token` recall. Full split tables, per-category
+  breakdowns, and pinned commits are in
+  [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). Pair `betterleaks`
+  or `trufflehog` with `swordfish trace` to combine their detectors with full
+  git-DAG timeline forensics.
 - **Speed (full git history):** Deduplicates blobs across history, prunes
   unchanged subtrees, and runs a two-stage Aho-Corasick + regex pipeline in
   parallel with rayon. Scans `rust-lang/cargo` (25k commits, 62k blobs) in
   **1.66 s** and `cli/cli` (14k commits, 31k blobs) in **651 ms**.
 - **Timeline & git edge-case accuracy (synthetic corpus):** On our author-built
   **synthetic** 6-seed git-history benchmark (`bench/accuracy/`, measured with
-  a local `--release` build of `v1.6.1`), swordfish achieves **100.0% leak
+  a local `--release` build of `v1.7.0`), swordfish achieves **100.0% leak
   timeline accuracy** (exact intro/removal commits, evil merges, reflogs,
-  dangling objects), **98.3% in-scope / 98.7% reachable recall** on the default
-  seed (`98.9%` on seed 4), and **100.0% precision** across all 6 seeds
-  (`0/342` decoys). Full methodology and limits are in
-  [bench/accuracy/README.md](bench/accuracy/README.md).
+  dangling objects), **98.9% in-scope / 99.1% reachable recall** on the default
+  seed (`100.0%` / `1.000` F1 on seed 1, `97.2%`–`100.0%` across seeds), and
+  **100.0% precision** across all 6 seeds (`0/342` decoys). Full methodology
+  and limits are in [bench/accuracy/README.md](bench/accuracy/README.md).
 
 ## Stability & License
 

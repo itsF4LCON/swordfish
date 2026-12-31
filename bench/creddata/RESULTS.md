@@ -6,9 +6,10 @@ using CredData's own `meta/*.csv` ground-truth labels (`T` = true credential,
 `F` = false positive, `X` = template/ambiguous).
 
 To prevent overfitting, repositories #1–25 were used as an error-analysis **Dev split**
-to diagnose rule weaknesses in `v1.6.0` (which scored `18.0%` recall / `44.1%` strict
-precision / `0.256` strict F1), while repositories #26–50 were kept **strictly held out**
-(never inspected during tuning) and evaluated once after finalizing `v1.6.1`.
+to diagnose rule weaknesses (starting from `v1.6.0` at `18.0%` recall / `44.1%` strict
+precision / `0.256` strict F1, through `v1.6.1` at `29.4%` dev / `25.3%` held-out recall),
+while repositories #26–50 were kept **strictly held out** (never inspected during rule
+development) and evaluated once after finalizing `v1.7.0`.
 
 ## Corpus & Methodology
 
@@ -24,8 +25,8 @@ precision / `0.256` strict F1), while repositories #26–50 were kept **strictly
   of which **786** are high-signal provider/key/JWT/URL/token spans)
   and **8067** unique labeled false-positive spans (`F`).
 - **Scan mode (offline, default rules, no custom tuning):**
+  - `swordfish 1.7.0` (local `--release` build, 95 built-in rules): `swordfish scan --dir --no-config --format json <corpus>`
   - `betterleaks 2.0.3`: `betterleaks auto --log-level error --output <out> <corpus>`
-  - `swordfish 1.6.1` (local `--release` build): `swordfish scan --dir --no-config --format json <corpus>`
   - `gitleaks 8.30.1`: `gitleaks dir --no-banner --log-level error --exit-code 0 --report-format json --report-path <out> <corpus>`
   - `kingfisher 2.25.0`: `kingfisher scan --no-validate --git-history none --format json <corpus>`
   - `trufflehog 3.101.0`: `trufflehog filesystem --no-verification --json <corpus>`
@@ -39,8 +40,8 @@ precision / `0.256` strict F1), while repositories #26–50 were kept **strictly
 
 | Tool | Time | Overall Recall (`T`, n=2879) | High-Signal Recall (n=786) | Labeled FP (`F`) | Unlabeled | Labeled Prec | Strict Prec | Labeled F1 | Strict F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **swordfish 1.7.0** | **0.38 s** | **46.5% (1340/2879)** | **59.8% (470/786)** | **201** | **259** | **87.0%** | **74.4%** | **0.606** | **0.573** |
 | betterleaks 2.0.3 | 1.63 s | 45.2% (1301/2879) | 56.2% (442/786) | 715 | 160 | 64.5% | 59.8% | 0.532 | 0.515 |
-| **swordfish 1.6.1** | 0.66 s | 27.4% (789/2879) | 37.7% (296/786) | 226 | 77 | 77.7% | 72.3% | 0.405 | 0.397 |
 | gitleaks 8.30.1 | 3.91 s | 19.9% (572/2879) | 47.3% (372/786) | 120 | 45 | 82.7% | 77.6% | 0.320 | 0.316 |
 | kingfisher 2.25.0 | 1.83 s | 4.2% (122/2879) | 14.4% (113/786) | 12 | 8 | 91.0% | 85.9% | 0.081 | 0.081 |
 | trufflehog 3.101.0 | 3.85 s | 3.5% (102/2879) | 11.7% (92/786) | 69 | 54 | 59.6% | 45.3% | 0.067 | 0.066 |
@@ -49,8 +50,8 @@ precision / `0.256` strict F1), while repositories #26–50 were kept **strictly
 
 | Tool | Time | Overall Recall (`T`, n=1399) | High-Signal Recall (n=189) | Labeled FP (`F`) | Unlabeled | Labeled Prec | Strict Prec | Labeled F1 | Strict F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **swordfish 1.7.0** | **0.18 s** | **44.7% (626/1399)** | **48.1% (91/189)** | **124** | **203** | **83.5%** | **65.7%** | **0.583** | **0.532** |
 | betterleaks 2.0.3 | 0.84 s | 40.7% (570/1399) | 52.4% (99/189) | 504 | 64 | 53.1% | 50.1% | 0.461 | 0.449 |
-| **swordfish 1.6.1** | 0.30 s | 25.3% (354/1399) | 41.8% (79/189) | 133 | 42 | 72.7% | 66.9% | 0.375 | 0.367 |
 | gitleaks 8.30.1 | 2.73 s | 14.9% (208/1399) | 38.1% (72/189) | 29 | 9 | 87.8% | 84.6% | 0.254 | 0.253 |
 | kingfisher 2.25.0 | 0.94 s | 3.6% (51/1399) | 24.3% (46/189) | 5 | 2 | 91.1% | 87.9% | 0.070 | 0.070 |
 | trufflehog 3.101.0 | 2.00 s | 3.9% (54/1399) | 23.3% (44/189) | 23 | 27 | 70.1% | 51.9% | 0.073 | 0.072 |
@@ -59,50 +60,57 @@ precision / `0.256` strict F1), while repositories #26–50 were kept **strictly
 
 | Tool | Time | Overall Recall (`T`, n=1480) | High-Signal Recall (n=597) | Labeled FP (`F`) | Unlabeled | Labeled Prec | Strict Prec | Labeled F1 | Strict F1 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| **swordfish 1.7.0** | **0.19 s** | **48.2% (714/1480)** | **63.5% (379/597)** | **77** | **56** | **90.3%** | **84.3%** | **0.629** | **0.614** |
 | betterleaks 2.0.3 | 0.79 s | 49.4% (731/1480) | 57.5% (343/597) | 211 | 96 | 77.6% | 70.4% | 0.604 | 0.581 |
-| **swordfish 1.6.1** | 0.36 s | 29.4% (435/1480) | 36.3% (217/597) | 93 | 35 | 82.4% | 77.3% | 0.433 | 0.426 |
 | gitleaks 8.30.1 | 1.18 s | 24.6% (364/1480) | 50.3% (300/597) | 91 | 36 | 80.0% | 74.1% | 0.376 | 0.369 |
 | kingfisher 2.25.0 | 0.89 s | 4.8% (71/1480) | 11.2% (67/597) | 7 | 6 | 91.0% | 84.5% | 0.091 | 0.091 |
 | trufflehog 3.101.0 | 1.85 s | 3.2% (48/1480) | 8.0% (48/597) | 46 | 27 | 51.1% | 39.7% | 0.061 | 0.060 |
 
 ## Per-Category Recall Breakdown (All 50 Repos Combined)
 
-| CredData Category | `T` count | Betterleaks 2.0.3 | **swordfish 1.6.1** | Gitleaks 8.30.1 | Kingfisher 2.25.0 | TruffleHog 3.101.0 |
+| CredData Category | `T` count | **swordfish 1.7.0** | Betterleaks 2.0.3 | Gitleaks 8.30.1 | Kingfisher 2.25.0 | TruffleHog 3.101.0 |
 |---|---:|---:|---:|---:|---:|---:|
-| Generic Password / Secret | 1654 | 849 (51.3%) | **486 (29.4%)** | 190 (11.5%) | 6 (0.4%) | 3 (0.2%) |
-| UUID | 411 | 3 (0.7%) | **0 (0.0%)** | 3 (0.7%) | 0 (0.0%) | 1 (0.2%) |
-| API Key / Token | 353 | 209 (59.2%) | **89 (25.2%)** | 181 (51.3%) | 9 (2.5%) | 11 (3.1%) |
-| AWS | 162 | 106 (65.4%) | **99 (61.1%)** | 99 (61.1%) | 16 (9.9%) | 8 (4.9%) |
-| HTTP Basic/Bearer Auth | 126 | 2 (1.6%) | **2 (1.6%)** | 2 (1.6%) | 0 (0.0%) | 0 (0.0%) |
-| Private Key / JWK | 66 | 58 (87.9%) | **59 (89.4%)** | 53 (80.3%) | 46 (69.7%) | 37 (56.1%) |
-| URL Credentials | 42 | 30 (71.4%) | **11 (26.2%)** | 0 (0.0%) | 9 (21.4%) | 16 (38.1%) |
-| JWT | 37 | 37 (100.0%) | **36 (97.3%)** | 37 (100.0%) | 33 (89.2%) | 20 (54.1%) |
-| Other | 28 | 7 (25.0%) | **7 (25.0%)** | 7 (25.0%) | 3 (10.7%) | 6 (21.4%) |
+| Generic Password / Secret | 1654 | **852 (51.5%)** | 849 (51.3%) | 190 (11.5%) | 6 (0.4%) | 3 (0.2%) |
+| UUID | 411 | **2 (0.5%)** | 3 (0.7%) | 3 (0.7%) | 0 (0.0%) | 1 (0.2%) |
+| API Key / Token | 353 | **128 (36.3%)** | 209 (59.2%) | 181 (51.3%) | 9 (2.5%) | 11 (3.1%) |
+| AWS | 162 | **99 (61.1%)** | 106 (65.4%) | 99 (61.1%) | 16 (9.9%) | 8 (4.9%) |
+| HTTP Basic/Bearer Auth | 126 | **126 (100.0%)** | 2 (1.6%) | 2 (1.6%) | 0 (0.0%) | 0 (0.0%) |
+| Private Key / JWK | 66 | **62 (93.9%)** | 58 (87.9%) | 53 (80.3%) | 46 (69.7%) | 37 (56.1%) |
+| URL Credentials | 42 | **19 (45.2%)** | 30 (71.4%) | 0 (0.0%) | 9 (21.4%) | 16 (38.1%) |
+| JWT | 37 | **36 (97.3%)** | 37 (100.0%) | 37 (100.0%) | 33 (89.2%) | 20 (54.1%) |
+| Other | 28 | **16 (57.1%)** | 7 (25.0%) | 7 (25.0%) | 3 (10.7%) | 6 (21.4%) |
 
 ## What the Numbers Show
 
-1. **Betterleaks 2.0.3 leads on raw CredData recall and F1** (`45.2%` combined recall,
-   `0.515` strict F1), at the cost of significantly more false positives (`715` labeled FPs
-   + `160` unlabeled hits across 50 repos, `59.8%` strict precision; `50.1%` on held-out).
-2. **swordfish 1.6.1 ranks #2 overall on F1 and #1 on speed and Private Keys** (`0.66 s`
-   across 1,995 files — **5.9× faster than Gitleaks**, **2.5× faster than Betterleaks**;
-   `89.4%` Private Key / JWK recall, #1 of all five tools). On both the dev split (`0.426`
-   vs `0.369`) and the **unseen held-out split** (`0.367` vs `0.253`), swordfish beats
-   Gitleaks on overall F1 and recall (`27.4%` vs `19.9%` combined) while staying **+12.5
-   points higher in strict precision than Betterleaks** (`72.3%` vs `59.8%`).
-3. **Gitleaks 8.30.1 has higher precision on the held-out split** (`84.6%` vs `66.9%` strict
-   precision) and higher recall on long-tail `API Key / Token` patterns (`51.3%` vs `25.2%`),
-   while missing generic passwords (`11.5%` vs swordfish's `29.4%`) and URL credentials
-   (`0.0%` vs `26.2%`).
-4. **Kingfisher 2.25.0 (`91.0%` labeled / `85.9%` strict precision, only 12 labeled FPs across
-   50 repos) and TruffleHog 3.101.0** intentionally skip generic passwords, bare UUIDs, and
-   low-specificity tokens in favor of high-precision provider detectors backed by **live
-   verification** — disabled in this offline benchmark (`--no-validate` / `--no-verification`).
-5. **What CredData does *not* measure:** CredData labels single-commit file snapshots, not
+1. **swordfish 1.7.0 ranks #1 overall on Recall, High-Signal Recall, Labeled F1, Strict F1, and Speed**
+   (`46.5%` combined recall, `59.8%` high-signal recall, `0.606` labeled F1 / `0.573` strict F1 in `0.38 s`
+   across 1,995 files — **4.3× faster than Betterleaks**, **10.3× faster than Gitleaks**). Crucially, the
+   gains generalize cleanly to the **unseen held-out split** (repos #26–50, never inspected during tuning):
+   `44.7%` recall (vs Betterleaks `40.7%`, Gitleaks `14.9%`), `83.5%` labeled / `65.7%` strict precision
+   (vs Betterleaks `53.1%` / `50.1%`, with **4.1× fewer labeled FPs**: 124 vs 504), and `0.583` labeled /
+   `0.532` strict F1 (vs Betterleaks `0.461` / `0.449`, Gitleaks `0.254` / `0.253`).
+2. **Where swordfish leads by category:** `#1` on **HTTP Basic/Bearer Auth** (`100.0%`, backed by Base64
+   `user:pass` decoding validation and NTLM Type 2/3 detection), `#1` on **Private Key / JWK** (`93.9%`,
+   covering PEM, raw Base64 DER, and multi-line/compact JWK private keys while filtering redacted `...`
+   documentation snippets), `#1` on **Generic Password / Secret** (`51.5%`, with horizontal alignment,
+   bracketed map keys, SQL/CLI/setter passwords, and unquoted code-identifier filtering), and `#1` on
+   **Other** (`57.1%`).
+3. **Where competitors still lead:**
+   - **Betterleaks 2.0.3** (`59.2%`) and **Gitleaks 8.30.1** (`51.3%`) lead on long-tail **API Key / Token**
+     recall (vs swordfish `36.3%`), and Betterleaks leads on **URL Credentials** (`71.4%` vs `45.2%`) and
+     held-out high-signal recall (`52.4%` vs `48.1%`).
+   - **Kingfisher 2.25.0** leads on overall precision (`91.0%` labeled / `85.9%` strict precision, only 12
+     labeled FPs across 50 repos), and **Gitleaks 8.30.1** leads on held-out strict precision (`84.6%` vs
+     swordfish `65.7%`, where swordfish's 203 unlabeled hits lower strict precision even though labeled
+     precision is `83.5%`).
+   - **Kingfisher** and **TruffleHog 3.101.0** intentionally skip generic passwords, bare UUIDs, and
+     low-specificity tokens in favor of high-precision provider detectors backed by **live verification** —
+     disabled in this offline benchmark (`--no-validate` / `--no-verification`).
+4. **What CredData does *not* measure:** CredData labels single-commit file snapshots, not
    git history. It does not test merge-commit leaks, reflogs, dangling objects, removal
    commits, exposure duration, or reachability. Combining the best of both worlds via
    `betterleaks auto --output - . | swordfish trace .` or `trufflehog git ... --json | swordfish trace .`
-   keeps their detection coverage while adding swordfish's full git-DAG timeline.
+   keeps their specialized provider coverage while adding swordfish's full git-DAG timeline.
 
 ## Repositories Included (50/50)
 

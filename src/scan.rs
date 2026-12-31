@@ -489,9 +489,15 @@ fn collect_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) 
         return;
     };
     for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if ft.is_symlink() {
+            continue;
+        }
         let path = entry.path();
         let name = entry.file_name();
-        if path.is_dir() {
+        if ft.is_dir() {
             if matches!(
                 name.to_string_lossy().as_ref(),
                 ".git" | "node_modules" | "target" | ".venv" | "__pycache__"
@@ -499,7 +505,7 @@ fn collect_dir_files(root: &Path, dir: &Path, out: &mut Vec<(String, PathBuf)>) 
                 continue;
             }
             collect_dir_files(root, &path, out);
-        } else if path.is_file() {
+        } else if ft.is_file() {
             let rel = path
                 .strip_prefix(root)
                 .unwrap_or(&path)
@@ -536,7 +542,10 @@ fn append_commit_message_findings(
                 .filter(|h| {
                     let r = &rules.rules[h.rule];
                     r.path.is_none()
-                        && !matches!(r.id.as_str(), "generic-api-key" | "generic-password")
+                        && !matches!(
+                            r.id.as_str(),
+                            "generic-api-key" | "generic-password" | "sql-cli-password"
+                        )
                 })
                 .collect();
             (!filtered.is_empty()).then_some((ci, filtered))
