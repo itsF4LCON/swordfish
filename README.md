@@ -73,8 +73,12 @@ swordfish trace --from sarif --input report.sarif .
 swordfish trace --from raw --input ../secret.txt .
 ```
 
-Pass `--strict` to exit `2` if an imported report contains redacted secrets
-(e.g. Gitleaks run with `--redact`).
+`swordfish trace` fails closed (exit `2`) on empty stdin, unrecognized JSON,
+fully redacted reports, or when none of the supplied secrets exist in the
+target repository — so a crashed or redacted upstream scanner never looks like
+a clean repo. Genuine empty scanner reports (`[]`, `null`, `{"findings":[]}`,
+empty SARIF) exit `0`. Pass `--strict` to also fail with exit `2` on partially
+redacted reports.
 
 ## Install
 
@@ -140,42 +144,47 @@ annotates removal commits with `"Rotate this key"`.
 
 ## Benchmarks & Honest Tradeoffs
 
-- **Third-party labeled head-to-head (Samsung CredData, 50 repos / 1,995 files):**
-  Evaluated across 50 pinned open-source repositories (25 dev + 25 **unseen
-  held-out**, 2,879 labeled true secrets, 8,067 labeled false positives) in
-  offline default mode, with all five tools measured back-to-back in the same
-  run. **swordfish 1.8.0** (local `--release` build, 101 built-in rules) ranks
-  **#1 on Labeled F1 (`0.590`), Strict F1 (`0.565`), Private Key / JWK recall
-  (`100.0%`, `66/66`), and Speed (`0.68 s` — 2.0× faster than Betterleaks,
-  5.8× faster than Gitleaks, 10.9× faster than TruffleHog)**, with **`87.4%`
-  labeled / `77.1%` strict precision** (`185` labeled FPs vs Betterleaks's
-  `715`) and `44.6%` overall / `53.1%` high-signal recall (intentionally
-  excluding non-secret NTLM Type 2 public server challenges). On the **unseen
-  held-out split** (never inspected during tuning), swordfish ranks **#1 on
-  Overall Recall (`45.0%`), Labeled F1 (`0.587`), and Strict F1 (`0.540`)**
-  with `51.9%` high-signal recall and `84.5%` labeled / `67.5%` strict
-  precision — ahead of **Betterleaks 2.0.3** (`40.7%` recall, `50.1%` strict
-  precision, `0.449` strict F1) and **Gitleaks 8.30.1** (`14.9%` recall,
-  `84.6%` strict precision, `0.253` strict F1). **Betterleaks 2.0.3** leads
-  narrowly on combined overall recall (`45.2%`) and long-tail `API Key / Token`
-  / `URL Credentials` recall, while **Kingfisher 2.25.0** (`91.0%` labeled
-  precision) and **TruffleHog 3.101.0** focus on live provider verification
-  (disabled offline). Full split tables, per-category breakdowns, and pinned
-  commits are in [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). Pair
-  `betterleaks` or `trufflehog` with `swordfish trace` to combine their
-  detectors with full git-DAG timeline forensics.
+- **Third-party labeled head-to-head (Samsung CredData, same-run offline default mode):**
+  - **Frozen one-shot fresh cohort (repos `#76–100`, 25 repos / 1,032 files,
+    1,229 `T`, 3,439 `F` — run once with rules frozen at `v1.8.0`/`v1.8.1`):**
+    **swordfish** (local `--release` build, 101 rules) ranks **#1 on Overall
+    Recall (`41.1%`), High-Signal Recall (`57.7%`), Strict Precision (`88.4%`,
+    13 unlabeled hits), Labeled F1 (`0.565`), and Strict F1 (`0.561`)**, ahead
+    of **Betterleaks 2.0.3** (`39.7%` recall, `72.9%` strict precision, `0.514`
+    strict F1, `0.70 s`), **Gitleaks 8.30.1** (`31.0%` recall, `79.9%` strict
+    precision, `0.447` strict F1, `1.70 s`), **Kingfisher 2.25.0** (`7.7%`
+    recall, `87.2%` strict precision, `0.142` strict F1, `0.93 s`), and
+    **TruffleHog 3.101.0** (`5.4%` recall, `73.3%` strict precision, `0.100`
+    strict F1, `1.72 s`). Betterleaks (`0.70 s`) and Kingfisher (`0.93 s`)
+    scanned faster than swordfish (`1.49 s`) on `#76–100`.
+  - **50-repo dev + validation set (repos `#1–50`, 1,995 files, 2,879 `T`,
+    8,067 `F`):** **swordfish** ranks **#1 on Labeled F1 (`0.590`), Strict F1
+    (`0.565`), and Speed (`0.68 s`)** with `44.6%` recall and `87.4%` labeled /
+    `77.1%` strict precision (`185` labeled FPs vs Betterleaks's `715`), while
+    **Betterleaks 2.0.3** leads narrowly on `#1–50` recall (`45.2%` overall /
+    `56.2%` high-signal, `0.515` strict F1, `1.36 s`) and **Gitleaks 8.30.1**
+    scores `19.9%` recall / `77.6%` strict precision / `0.316` strict F1.
+    Across all 75 repos (`#1–50` + `#76–100`), swordfish catches **`100.0%` of
+    Private Keys / JWKs (`145/145`)**.
+  - **Kingfisher** and **TruffleHog** focus on live provider verification
+    (disabled offline). Full tables, per-category breakdowns, a hand-audit of
+    the `187` unlabeled hits on `#26–50`, and all 75 pinned commits are in
+    [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). Pair `betterleaks`
+    or `trufflehog` with `swordfish trace` to combine their detectors with full
+    git-DAG timeline forensics.
 - **Speed (full git history):** Deduplicates blobs across history, prunes
   unchanged subtrees, and runs a two-stage Aho-Corasick + regex pipeline in
   parallel with rayon. Scans `rust-lang/cargo` (25k commits, 62k blobs) in
   **1.66 s** and `cli/cli` (14k commits, 31k blobs) in **651 ms**.
 - **Timeline & git edge-case accuracy (synthetic corpus):** On our author-built
   **synthetic** 6-seed git-history benchmark (`bench/accuracy/`, measured with
-  a local `--release` build of `v1.8.0`), swordfish achieves **100.0% leak
-  timeline accuracy** (exact intro/removal commits, evil merges, reflogs,
-  dangling objects), **98.9% in-scope / 99.1% reachable recall** on the default
-  seed (`100.0%` / `1.000` F1 on seed 1, `97.2%`–`100.0%` across seeds), and
-  **100.0% precision** across all 6 seeds (`0/342` decoys). Full methodology
-  and limits are in [bench/accuracy/README.md](bench/accuracy/README.md).
+  a local `--release` build of `v1.8.0`; detection rules unchanged in `v1.8.1`),
+  swordfish achieves **100.0% leak timeline accuracy** (exact intro/removal
+  commits, evil merges, reflogs, dangling objects), **98.9% in-scope / 99.1%
+  reachable recall** on the default seed (`100.0%` / `1.000` F1 on seed 1,
+  `97.2%`–`100.0%` across seeds), and **100.0% precision** across all 6 seeds
+  (`0/342` decoys). Full methodology and limits are in
+  [bench/accuracy/README.md](bench/accuracy/README.md).
 
 ## Stability & License
 

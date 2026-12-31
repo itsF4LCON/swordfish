@@ -410,8 +410,23 @@ fn run_trace(args: TraceArgs) -> anyhow::Result<u8> {
         refs_only: args.common.refs_only,
         strict: args.strict,
     })?;
+    let had_findings_before_baseline = !result.findings.is_empty();
     apply_baseline(&mut result, baseline.as_ref());
     maybe_verify(&mut result, scope_path)?;
+    if result.findings.is_empty()
+        && !had_findings_before_baseline
+        && matches!(args.common.format, Format::Pretty)
+    {
+        for w in &result.warnings {
+            eprintln!("swordfish: warning: {w}");
+        }
+        let mut stdout = std::io::stdout().lock();
+        let _ = writeln!(
+            stdout,
+            "swordfish trace: upstream report contained 0 findings; nothing to trace."
+        );
+        return Ok(0);
+    }
     emit_output(&result, &args.common, now)
 }
 

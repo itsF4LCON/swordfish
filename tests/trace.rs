@@ -428,3 +428,109 @@ fn trace_auto_detects_betterleaks_v2_and_kingfisher_v2() {
         "https://resend.com/api-keys"
     );
 }
+
+#[test]
+fn trace_fails_closed_on_empty_redacted_unrelated_json_and_missing_secret() {
+    let fx = RepoFixture::new();
+    let _c1 = fx.commit(&[("notes.txt", b"clean file\n")], "init", T0, None);
+
+    // 1. Empty or whitespace-only stdin must fail with exit 2 (failed upstream scanner)
+    for empty in ["", "   \n\t\n"] {
+        let out = run_trace_stdin(fx.path(), &[], empty);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "empty input {empty:?} should exit 2, stdout={}, stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(
+            !String::from_utf8_lossy(&out.stdout).contains("No secrets found"),
+            "empty input must never print 'No secrets found'"
+        );
+    }
+
+    // 2. Fully redacted report must fail closed with exit 2 even WITHOUT --strict
+    for redacted in [
+        r#"[{"RuleID":"github-pat","Secret":"REDACTED"}]"#,
+        r#"{"schema_version":"1","findings":[{"rule_id":"github-pat","match":{"value":"REDACTED"}}],"scan":{"betterleaks_version":"2.0.3"}}"#,
+        r#"{"DetectorName":"AWS","Raw":"","Verified":false}"#,
+        r#"{"version":"2.1.0","runs":[{"results":[{"ruleId":"stripe-secret-key","message":{"text":"redacted"}}]}]}"#,
+    ] {
+        let out = run_trace_stdin(fx.path(), &[], redacted);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "fully redacted report {redacted} should exit 2, stdout={}, stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("No secrets found"));
+    }
+
+    // 3. Unrelated / malformed JSON must fail with exit 2
+    for unrelated in [
+        r#"{"hello":"world"}"#,
+        r#"{"error":"rate limited"}"#,
+        r#"[1, 2, 3]"#,
+        r#"[{"foo":"bar"}]"#,
+        r#"{"broken": "#,
+    ] {
+        let out = run_trace_stdin(fx.path(), &[], unrelated);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "unrelated JSON {unrelated} should exit 2, stdout={}, stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("No secrets found"));
+    }
+
+    // 4. A real secret that does not exist in the repo must fail with exit 2 (not "No secrets found")
+    let missing = "sk_live_not_in_this_repo_999888777";
+    for payload in [
+        format!("{missing}\n"),
+        format!(r#"[{{"RuleID":"stripe","Secret":"{missing}"}}]"#),
+    ] {
+        let out = run_trace_stdin(fx.path(), &[], &payload);
+        assert_eq!(
+            out.status.code(),
+            Some(2),
+            "missing secret should exit 2, stdout={}, stderr={}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let stderr = String::from_utf8_lossy(&out.stderr);
+        assert!(!stdout.contains("No secrets found"));
+        assert!(
+            !stderr.contains(missing),
+            "error output must redact missing secret: {stderr}"
+        );
+    }
+
+    // 5. Genuine empty upstream scanner reports exit 0 cleanly without "No secrets found"
+    for valid_empty in [
+        "[]\n",
+        "null\n",
+        r#"{"schema_version":"1","findings":[],"scan":{"betterleaks_version":"2.0.3"}}"#,
+        r#"{"findings":[],"audit":{"schema":"kingfisher.repository-audit.v1"}}"#,
+        r#"{"version":"2.1.0","runs":[{"results":[]}]}"#,
+        r#"{"level":"info-0","ts":"2026-01-01T00:00:00Z","logger":"trufflehog","msg":"finished scanning"}"#,
+    ] {
+        let out = run_trace_stdin(fx.path(), &[], valid_empty);
+        assert_eq!(
+            out.status.code(),
+            Some(0),
+            "valid empty report {valid_empty} should exit 0, stderr={}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains("upstream report contained 0 findings"),
+            "expected explicit trace 0-finding message, got: {stdout}"
+        );
+        assert!(!stdout.contains("No secrets found"));
+    }
+}

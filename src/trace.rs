@@ -81,6 +81,12 @@ pub fn trace(opts: TraceOptions) -> Result<ScanResult> {
     let repository = repository.canonicalize().unwrap_or(repository);
 
     let parsed = parse_targets(&opts.input, opts.format, workdir.as_deref())?;
+    if parsed.targets.is_empty() && parsed.skipped_untraceable > 0 {
+        bail!(
+            "all {} imported finding(s) had missing or redacted secrets and could not be traced (re-run the upstream scanner without --redact)",
+            parsed.skipped_untraceable
+        );
+    }
     if opts.strict && parsed.skipped_untraceable > 0 {
         bail!(
             "--strict: {} imported finding(s) had missing or redacted secrets and could not be traced",
@@ -238,6 +244,15 @@ pub fn trace(opts: TraceOptions) -> Result<ScanResult> {
         } else {
             String::new()
         };
+        if findings.is_empty() {
+            bail!(
+                "none of the {} traced secret(s) were found in {} git history (wrong repository, uncommitted working-tree file, or skipped blob): {}{}",
+                not_found.len(),
+                repository.display(),
+                previews.join(", "),
+                suffix
+            );
+        }
         warnings.push(format!(
             "{} traced secret(s) not found in git history (may exist only outside git or in skipped blobs): {}{}",
             not_found.len(),
@@ -506,14 +521,13 @@ pub fn parse_targets(
     let stripped = input.strip_prefix('\u{feff}').unwrap_or(input);
     let trimmed = stripped.trim();
     if trimmed.is_empty() {
-        return Ok(ParsedTargets {
-            detected_format: format.as_str(),
-            ..ParsedTargets::default()
-        });
+        bail!(
+            "empty trace input (did the upstream scanner fail? Pass a valid empty report such as `[]` for a clean scan)"
+        );
     }
 
     let resolved = match format {
-        TraceFormat::Auto => detect_format(trimmed),
+        TraceFormat::Auto => detect_format(trimmed)?,
         other => other,
     };
 
@@ -537,36 +551,57 @@ pub fn parse_targets(
     Ok(out)
 }
 
-fn detect_format(trimmed: &str) -> TraceFormat {
+fn detect_format(trimmed: &str) -> Result<TraceFormat> {
     if trimmed.eq_ignore_ascii_case("null") {
-        return TraceFormat::Gitleaks;
+        return Ok(TraceFormat::Gitleaks);
     }
     if trimmed.starts_with('{') || trimmed.starts_with('[') {
         if let Ok(val) = serde_json::from_str::<Value>(trimmed) {
-            return classify_json_value(&val);
+            return classify_json_value(&val).ok_or_else(|| {
+                anyhow::anyhow!(
+                    "unrecognized JSON input: expected a Gitleaks, Betterleaks, TruffleHog, Kingfisher, or SARIF report (use --from raw to trace literal lines)"
+                )
+            });
         }
         // Try NDJSON line inspection
+        let mut saw_json = false;
         for line in trimmed.lines() {
             let l = line.trim();
-            if l.starts_with('{') {
-                if let Ok(val) = serde_json::from_str::<Value>(l) {
-                    let fmt = classify_json_value(&val);
-                    if fmt != TraceFormat::Raw {
-                        return fmt;
-                    }
+            if l.is_empty() {
+                continue;
+            }
+            if let Ok(val) = serde_json::from_str::<Value>(l) {
+                saw_json = true;
+                if let Some(fmt) = classify_json_value(&val) {
+                    return Ok(fmt);
                 }
             }
         }
+        if saw_json {
+            bail!(
+                "unrecognized JSON/NDJSON input: expected a Gitleaks, Betterleaks, TruffleHog, Kingfisher, or SARIF report (use --from raw to trace literal lines)"
+            );
+        }
+        bail!("invalid JSON input (use --from raw to trace literal lines)");
     }
-    TraceFormat::Raw
+    Ok(TraceFormat::Raw)
 }
 
-fn classify_json_value(val: &Value) -> TraceFormat {
+fn is_trufflehog_log_object(obj: &serde_json::Map<String, Value>) -> bool {
+    obj.contains_key("level")
+        && (obj
+            .get("logger")
+            .and_then(Value::as_str)
+            .is_some_and(|s| s.to_ascii_lowercase().contains("trufflehog"))
+            || (obj.contains_key("ts") && obj.contains_key("msg")))
+}
+
+fn classify_json_value(val: &Value) -> Option<TraceFormat> {
     match val {
-        Value::Null => TraceFormat::Gitleaks,
+        Value::Null => Some(TraceFormat::Gitleaks),
         Value::Object(obj) => {
-            if obj.contains_key("runs") {
-                TraceFormat::Sarif
+            if obj.get("runs").is_some_and(Value::is_array) {
+                Some(TraceFormat::Sarif)
             } else if obj
                 .get("audit")
                 .and_then(|a| a.get("schema"))
@@ -584,7 +619,7 @@ fn classify_json_value(val: &Value) -> TraceFormat {
                 || (obj.get("rule").is_some_and(Value::is_object)
                     && obj.get("finding").is_some_and(Value::is_object))
             {
-                TraceFormat::Kingfisher
+                Some(TraceFormat::Kingfisher)
             } else if obj
                 .get("scan")
                 .and_then(|s| s.get("betterleaks_version"))
@@ -598,32 +633,31 @@ fn classify_json_value(val: &Value) -> TraceFormat {
                     })
                 || (obj.contains_key("rule_id") && obj.get("match").is_some_and(Value::is_object))
             {
-                TraceFormat::Betterleaks
+                Some(TraceFormat::Betterleaks)
             } else if obj.contains_key("Raw")
                 || obj.contains_key("DetectorName")
                 || obj.contains_key("SourceMetadata")
-                || (obj.contains_key("level") && obj.contains_key("logger"))
+                || is_trufflehog_log_object(obj)
             {
-                TraceFormat::Trufflehog
+                Some(TraceFormat::Trufflehog)
             } else if obj.contains_key("Secret") || obj.contains_key("RuleID") {
-                TraceFormat::Gitleaks
+                Some(TraceFormat::Gitleaks)
             } else {
-                TraceFormat::Raw
+                None
             }
         }
         Value::Array(arr) => {
             if arr.is_empty() {
-                return TraceFormat::Gitleaks;
+                return Some(TraceFormat::Gitleaks);
             }
             for item in arr {
-                let fmt = classify_json_value(item);
-                if fmt != TraceFormat::Raw {
-                    return fmt;
+                if let Some(fmt) = classify_json_value(item) {
+                    return Some(fmt);
                 }
             }
-            TraceFormat::Gitleaks
+            None
         }
-        _ => TraceFormat::Raw,
+        _ => None,
     }
 }
 
@@ -668,8 +702,13 @@ fn parse_gitleaks(trimmed: &str) -> Result<ParsedTargets> {
 
     for item in items {
         let Some(obj) = item.as_object() else {
-            continue;
+            bail!("expected Gitleaks finding objects, got non-object JSON entry");
         };
+        if !obj.contains_key("Secret") && !obj.contains_key("RuleID") {
+            bail!(
+                "JSON object does not look like a Gitleaks finding (missing `Secret` and `RuleID`)"
+            );
+        }
         let rule_id = obj
             .get("RuleID")
             .and_then(Value::as_str)
@@ -718,10 +757,12 @@ fn parse_betterleaks(trimmed: &str) -> Result<ParsedTargets> {
             Value::Object(mut obj) => {
                 if let Some(Value::Array(arr)) = obj.remove("findings") {
                     arr
-                } else if obj.contains_key("rule_id") || obj.contains_key("match") {
+                } else if obj.contains_key("rule_id")
+                    && obj.get("match").is_some_and(Value::is_object)
+                {
                     vec![Value::Object(obj)]
                 } else {
-                    Vec::new()
+                    bail!("JSON object does not look like a Betterleaks report (missing `findings` array or `rule_id`/`match`)");
                 }
             }
             _ => bail!("expected Betterleaks JSON report"),
@@ -742,8 +783,11 @@ fn parse_betterleaks(trimmed: &str) -> Result<ParsedTargets> {
 
     for item in items {
         let Some(obj) = item.as_object() else {
-            continue;
+            bail!("expected Betterleaks finding objects, got non-object JSON entry");
         };
+        if !obj.contains_key("rule_id") && !obj.get("match").is_some_and(Value::is_object) {
+            bail!("JSON object does not look like a Betterleaks finding (missing `rule_id` and `match`)");
+        }
         let rule_id = obj
             .get("rule_id")
             .and_then(Value::as_str)
@@ -803,10 +847,10 @@ fn parse_kingfisher(trimmed: &str) -> Result<ParsedTargets> {
             Value::Object(mut obj) => {
                 if let Some(Value::Array(arr)) = obj.remove("findings") {
                     arr
-                } else if obj.contains_key("finding") {
+                } else if obj.get("finding").is_some_and(Value::is_object) {
                     vec![Value::Object(obj)]
                 } else {
-                    Vec::new()
+                    bail!("JSON object does not look like a Kingfisher report (missing `findings` array or `finding` object)");
                 }
             }
             _ => bail!("expected Kingfisher JSON report"),
@@ -827,10 +871,10 @@ fn parse_kingfisher(trimmed: &str) -> Result<ParsedTargets> {
 
     for item in items {
         let Some(obj) = item.as_object() else {
-            continue;
+            bail!("expected Kingfisher finding objects, got non-object JSON entry");
         };
         let Some(finding) = obj.get("finding").and_then(Value::as_object) else {
-            continue;
+            bail!("JSON object does not look like a Kingfisher finding (missing `finding` object)");
         };
         let rule = obj.get("rule").and_then(Value::as_object);
         let rule_id = rule
@@ -913,13 +957,16 @@ fn parse_trufflehog(trimmed: &str) -> Result<ParsedTargets> {
 
     for item in items {
         let Some(obj) = item.as_object() else {
-            continue;
+            bail!("expected TruffleHog JSON objects, got non-object entry");
         };
         let has_detector = obj.contains_key("DetectorName") || obj.contains_key("DetectorType");
         let has_raw = obj.contains_key("Raw");
         // TruffleHog emits JSON structured log lines (`{"level":"info-0","msg":...}`) alongside findings
         if !has_detector && !has_raw {
-            continue;
+            if is_trufflehog_log_object(obj) {
+                continue;
+            }
+            bail!("JSON object does not look like a TruffleHog finding or log line (missing `DetectorName`/`Raw`)");
         }
         let detector = obj
             .get("DetectorName")
