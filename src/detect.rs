@@ -754,6 +754,8 @@ mod tests {
         .is_empty());
         assert!(hits(&d, "secret_name = \"prod/db/credentials\"\n").is_empty());
         assert!(hits(&d, "return Client(token=DIGITALOCEAN_TOKEN)\n").is_empty());
+        assert!(hits(&d, "let key = try!(load_key());\n").is_empty());
+        assert!(hits(&d, "let key = (pkg.package_id(), target);\n").is_empty());
 
         // XML / .NET appSettings secret detection
         let xml = r#"<add key="clientSecret" value="q8Zr4Lp2Vx9Nm3Kt7Yw1" />"#;
