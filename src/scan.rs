@@ -191,6 +191,161 @@ pub fn scan(opts: ScanOptions) -> Result<ScanResult> {
     })
 }
 
+/// Scan only blobs staged in the git index (fast pre-commit hook mode).
+pub fn scan_staged(opts: ScanOptions) -> Result<ScanResult> {
+    let started = Instant::now();
+    let repo = open_repo(&opts.path)?;
+    let repository = repo
+        .workdir()
+        .unwrap_or_else(|| repo.git_dir())
+        .to_path_buf();
+    let repository = repository.canonicalize().unwrap_or(repository);
+
+    let (public_remotes, remote_urls) = collect_remotes(&repo);
+    let head = repo
+        .head()
+        .ok()
+        .and_then(|h| h.referent_name().map(|n| n.as_bstr().to_string()));
+
+    let index = repo
+        .index_or_empty()
+        .context("cannot read git index for --staged scan")?;
+    let mut staged_entries: Vec<(BString, ObjectId)> = Vec::new();
+    let mut blob_ids: HashMap<ObjectId, usize> = HashMap::new();
+    let mut unique_blobs: Vec<ObjectId> = Vec::new();
+    let mut needed: Vec<bool> = Vec::new();
+
+    for entry in index.entries() {
+        let mode = entry.mode;
+        if mode != gix::index::entry::Mode::FILE && mode != gix::index::entry::Mode::FILE_EXECUTABLE
+        {
+            continue;
+        }
+        let path: BString = entry.path(&index).to_owned();
+        let oid = entry.id;
+        let path_ok = !opts.rules.path_globally_allowlisted(path.as_slice());
+        let idx = *blob_ids.entry(oid).or_insert_with(|| {
+            let i = unique_blobs.len();
+            unique_blobs.push(oid);
+            needed.push(false);
+            i
+        });
+        needed[idx] |= path_ok;
+        staged_entries.push((path, oid));
+    }
+
+    let shared = repo.into_sync();
+    let detector = Detector::new(opts.rules);
+    let max = opts.max_blob_size;
+    let outcomes: Vec<BlobOutcome> = unique_blobs
+        .par_iter()
+        .zip(needed.par_iter())
+        .map_init(
+            || thread_repo(&shared),
+            |repo, (&id, &needed)| {
+                if !needed {
+                    return BlobOutcome::NotNeeded;
+                }
+                scan_blob(repo, &detector, id, max)
+            },
+        )
+        .collect();
+
+    let mut stats = Stats {
+        unique_blobs: unique_blobs.len(),
+        ..Stats::default()
+    };
+    let mut blob_raw_hits: Vec<Vec<crate::detect::RawHit>> = Vec::with_capacity(outcomes.len());
+    for outcome in outcomes {
+        match outcome {
+            BlobOutcome::NotNeeded => {
+                stats.skipped_allowlisted += 1;
+                blob_raw_hits.push(Vec::new());
+            }
+            BlobOutcome::Binary => {
+                stats.skipped_binary += 1;
+                blob_raw_hits.push(Vec::new());
+            }
+            BlobOutcome::TooLarge => {
+                stats.skipped_too_large += 1;
+                blob_raw_hits.push(Vec::new());
+            }
+            BlobOutcome::Missing => {
+                stats.skipped_missing += 1;
+                blob_raw_hits.push(Vec::new());
+            }
+            BlobOutcome::Hits(raw) => {
+                stats.scanned_blobs += 1;
+                blob_raw_hits.push(raw);
+            }
+        }
+    }
+
+    let rules = detector.rules().clone();
+    let mut by_secret: HashMap<Vec<u8>, (usize, Vec<timeline::Location>)> = HashMap::new();
+    for (path, oid) in staged_entries {
+        if rules.path_globally_allowlisted(path.as_slice()) {
+            continue;
+        }
+        let idx = blob_ids[&oid];
+        let path_str = String::from_utf8_lossy(path.as_slice()).into_owned();
+        for h in &blob_raw_hits[idx] {
+            if !rules.rules[h.rule].applies_to_path(path.as_slice()) {
+                continue;
+            }
+            let entry = by_secret
+                .entry(h.secret.clone())
+                .or_insert_with(|| (h.rule, Vec::new()));
+            entry.0 = entry.0.min(h.rule);
+            let loc = timeline::Location {
+                path: Some(path_str.clone()),
+                blob: oid,
+                line: h.line,
+            };
+            if !entry.1.contains(&loc) {
+                entry.1.push(loc);
+            }
+        }
+    }
+
+    let mut findings: Vec<Finding> = by_secret
+        .into_iter()
+        .map(|(secret, (rule, mut locations))| {
+            locations.sort();
+            Finding {
+                secret,
+                rule,
+                status: timeline::Status::Staged,
+                reachable_via: timeline::ReachableVia::Staged,
+                introduced: None,
+                removed: None,
+                exposure_days: None,
+                refs: Vec::new(),
+                reflogs: Vec::new(),
+                locations,
+                verification: None,
+            }
+        })
+        .collect();
+    findings.sort_by(|a, b| {
+        crate::redact::fingerprint(&a.secret).cmp(&crate::redact::fingerprint(&b.secret))
+    });
+
+    let warnings = rules.warnings.clone();
+    stats.elapsed_ms = started.elapsed().as_millis();
+    Ok(ScanResult {
+        repository,
+        head,
+        history_start: None,
+        public_remotes,
+        remote_urls,
+        stats,
+        findings,
+        rules,
+        warnings,
+    })
+}
+
 fn collect_remotes(repo: &gix::Repository) -> (HashSet<String>, Vec<String>) {
     let mut public = HashSet::new();
     let mut urls = Vec::new();

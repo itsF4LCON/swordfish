@@ -4,18 +4,20 @@ use std::process::ExitCode;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use swordfish_git::diff::{
-    diff_reports, load_report, render_diff_github_actions, render_diff_pretty,
+    diff_reports, load_baseline, load_report, render_diff_github_actions, render_diff_pretty,
 };
 use swordfish_git::github::{
     scan_github, token_from_env, GithubScanOptions, DEFAULT_API_BASE, DEFAULT_GIT_BASE,
     DEFAULT_MAX_FORKS,
 };
 use swordfish_git::html::render_html;
+use swordfish_git::redact::fingerprint;
 use swordfish_git::report::{render_pretty, Report};
 use swordfish_git::rules::RuleSet;
+use swordfish_git::sarif::render_sarif;
 use swordfish_git::scan::now_unix;
 use swordfish_git::verify::{require_scope_path, verify_findings, VerifyEndpoints};
-use swordfish_git::{scan, ScanOptions, ScanResult, DEFAULT_MAX_BLOB_SIZE};
+use swordfish_git::{scan, scan_staged, ScanOptions, ScanResult, DEFAULT_MAX_BLOB_SIZE};
 
 const EXIT_FINDINGS: u8 = 1;
 const EXIT_ERROR: u8 = 2;
@@ -67,6 +69,10 @@ struct CommonArgs {
     /// TOML file listing repositories authorised for live verification (fail-closed)
     #[arg(long, value_name = "FILE")]
     verify_scope: Option<PathBuf>,
+
+    /// Suppress findings whose fingerprints appear in a baseline JSON, TOML, or line-delimited file
+    #[arg(long, value_name = "FILE")]
+    baseline: Option<PathBuf>,
 }
 
 #[derive(clap::Args)]
@@ -90,6 +96,10 @@ enum DiffFormat {
 struct ScanArgs {
     #[arg(default_value = ".")]
     path: PathBuf,
+
+    /// Scan only blobs staged in the git index (fast pre-commit hook mode)
+    #[arg(long)]
+    staged: bool,
 
     #[command(flatten)]
     common: CommonArgs,
@@ -129,6 +139,7 @@ enum Format {
     Pretty,
     Json,
     Html,
+    Sarif,
 }
 
 fn main() -> ExitCode {
@@ -162,21 +173,39 @@ fn load_rules(common: &CommonArgs) -> anyhow::Result<RuleSet> {
 
 fn run_scan(args: ScanArgs) -> anyhow::Result<u8> {
     let scope_path = require_scope_path(args.common.verify, args.common.verify_scope.as_deref())?;
+    let baseline = args
+        .common
+        .baseline
+        .as_deref()
+        .map(load_baseline)
+        .transpose()?;
     let rules = load_rules(&args.common)?;
     let now = now_unix();
-    let mut result = scan(ScanOptions {
+    let opts = ScanOptions {
         path: args.path,
         rules,
         max_blob_size: args.common.max_blob_size,
         now,
         refs_only: args.common.refs_only,
-    })?;
+    };
+    let mut result = if args.staged {
+        scan_staged(opts)?
+    } else {
+        scan(opts)?
+    };
+    apply_baseline(&mut result, baseline.as_ref());
     maybe_verify(&mut result, scope_path)?;
     emit_output(&result, &args.common, now)
 }
 
 fn run_github(args: GithubArgs) -> anyhow::Result<u8> {
     let scope_path = require_scope_path(args.common.verify, args.common.verify_scope.as_deref())?;
+    let baseline = args
+        .common
+        .baseline
+        .as_deref()
+        .map(load_baseline)
+        .transpose()?;
     let rules = load_rules(&args.common)?;
     let now = now_unix();
     let mut result = scan_github(GithubScanOptions {
@@ -192,8 +221,18 @@ fn run_github(args: GithubArgs) -> anyhow::Result<u8> {
         git_base: args.git_base,
         token: token_from_env(),
     })?;
+    apply_baseline(&mut result, baseline.as_ref());
     maybe_verify(&mut result, scope_path)?;
     emit_output(&result, &args.common, now)
+}
+
+fn apply_baseline(result: &mut ScanResult, baseline: Option<&std::collections::HashSet<String>>) {
+    let Some(fps) = baseline else {
+        return;
+    };
+    result
+        .findings
+        .retain(|f| !fps.contains(&fingerprint(&f.secret)));
 }
 
 fn maybe_verify(
@@ -266,6 +305,7 @@ fn emit_output(result: &ScanResult, common: &CommonArgs, now: i64) -> anyhow::Re
             &result.public_remotes,
             common.show_secrets,
         ),
+        Format::Sarif => render_sarif(&report),
     };
     let mut stdout = std::io::stdout().lock();
     if let Err(e) = stdout

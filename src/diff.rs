@@ -1,9 +1,55 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
 use std::path::Path;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Deserialize)]
+struct TomlBaseline {
+    #[serde(default)]
+    fingerprints: Vec<String>,
+}
+
+/// Load a set of acknowledged SHA-256 secret fingerprints from either:
+/// - a swordfish JSON report (`{"findings": [{"fingerprint": "..."}]}`),
+/// - a TOML file (`fingerprints = ["..."]`), or
+/// - a plain-text file with one fingerprint per line (`#` comments allowed).
+pub fn load_baseline(path: &Path) -> Result<HashSet<String>> {
+    let text = std::fs::read_to_string(path)
+        .with_context(|| format!("cannot read baseline file {}", path.display()))?;
+    let trimmed = text.trim();
+    if trimmed.is_empty() {
+        return Ok(HashSet::new());
+    }
+    if trimmed.starts_with('{') {
+        let report: StoredReport = serde_json::from_str(trimmed)
+            .with_context(|| format!("cannot parse JSON baseline {}", path.display()))?;
+        return Ok(report
+            .findings
+            .into_iter()
+            .map(|f| f.fingerprint.to_ascii_lowercase())
+            .collect());
+    }
+    if let Ok(t) = toml::from_str::<TomlBaseline>(trimmed) {
+        if !t.fingerprints.is_empty() {
+            return Ok(t
+                .fingerprints
+                .into_iter()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect());
+        }
+    }
+    let mut out = HashSet::new();
+    for line in trimmed.lines() {
+        let line = line.split('#').next().unwrap_or("").trim();
+        if !line.is_empty() {
+            out.insert(line.to_ascii_lowercase());
+        }
+    }
+    Ok(out)
+}
 
 #[derive(Debug, Deserialize)]
 pub struct StoredReport {

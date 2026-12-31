@@ -95,6 +95,7 @@ pub fn status_str(status: Status) -> &'static str {
         Status::LiveOnOtherRef => "live_on_other_ref",
         Status::RemovedButInHistory => "removed_but_in_history",
         Status::UnreachableOnly => "unreachable_only",
+        Status::Staged => "staged",
     }
 }
 
@@ -103,6 +104,7 @@ pub fn reachable_via_str(via: ReachableVia) -> &'static str {
         ReachableVia::Refs => "refs",
         ReachableVia::Reflog => "reflog",
         ReachableVia::Dangling => "dangling",
+        ReachableVia::Staged => "staged",
     }
 }
 
@@ -320,7 +322,8 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
         let in_head = f.status == status_str(Status::LiveInHead);
         let other_ref = f.status == status_str(Status::LiveOnOtherRef);
         let unreachable = f.status == status_str(Status::UnreachableOnly);
-        let live = in_head || other_ref;
+        let staged = f.status == status_str(Status::Staged);
+        let live = in_head || other_ref || staged;
         let marker = if live {
             st.red("●")
         } else {
@@ -334,7 +337,9 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
             st.cyan(&f.secret),
             st.dim(&format!("fp {}", &f.fingerprint[..12]))
         );
-        let status = if in_head {
+        let status = if staged {
+            st.red("STAGED FOR COMMIT (unstage before committing)")
+        } else if in_head {
             st.red("LIVE IN HEAD")
         } else if other_ref {
             st.red("LIVE ON ANOTHER REF (not in HEAD)")
@@ -398,7 +403,7 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
                 let painted = if live { st.red(&bar) } else { st.yellow(&bar) };
                 let _ = writeln!(out, "  {}  {painted}", label("timeline"));
             }
-        } else {
+        } else if !staged {
             let _ = writeln!(
                 out,
                 "  {}  {}",
@@ -406,7 +411,9 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
                 st.dim("unknown (orphan blob — never committed)")
             );
         }
-        let reachable = if !f.refs.is_empty() {
+        let reachable = if staged {
+            st.red("git index (staged)")
+        } else if !f.refs.is_empty() {
             summarize(&f.refs, MAX_LISTED, &st)
         } else if !f.reflogs.is_empty() {
             format!("reflog: {}", summarize(&f.reflogs, MAX_LISTED, &st))

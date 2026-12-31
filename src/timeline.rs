@@ -35,6 +35,7 @@ pub enum Status {
     LiveOnOtherRef,
     RemovedButInHistory,
     UnreachableOnly,
+    Staged,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -42,6 +43,7 @@ pub enum ReachableVia {
     Refs,
     Reflog,
     Dangling,
+    Staged,
 }
 
 #[derive(Debug, Clone, PartialEq)]

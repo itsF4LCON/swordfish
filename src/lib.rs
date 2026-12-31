@@ -7,8 +7,9 @@ pub mod html;
 pub mod redact;
 pub mod report;
 pub mod rules;
+pub mod sarif;
 pub mod scan;
 pub mod timeline;
 pub mod verify;
 
-pub use scan::{scan, ScanOptions, ScanResult, Stats, DEFAULT_MAX_BLOB_SIZE};
+pub use scan::{scan, scan_staged, ScanOptions, ScanResult, Stats, DEFAULT_MAX_BLOB_SIZE};

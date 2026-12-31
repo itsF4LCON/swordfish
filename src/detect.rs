@@ -415,12 +415,21 @@ mod tests {
             );
         }
 
-        // Negative decoys for database URLs (no password or placeholder password)
+        // Negative decoys for database URLs and secret-manager paths
         assert!(hits(&d, "DATABASE_URL=postgres://localhost/app\n").is_empty());
         assert!(hits(
             &d,
             "DATABASE_URL=postgres://user:changeme123@db.internal/app\n"
         )
         .is_empty());
+        assert!(hits(&d, "secret_name = \"prod/db/credentials\"\n").is_empty());
+
+        // XML / .NET appSettings secret detection
+        let xml = r#"<add key="clientSecret" value="q8Zr4Lp2Vx9Nm3Kt7Yw1" />"#;
+        let xml_hits = hits(&d, xml);
+        assert!(
+            xml_hits.iter().any(|(r, _, _)| r == "xml-config-secret"),
+            "expected xml-config-secret, got {xml_hits:?}"
+        );
     }
 }

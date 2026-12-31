@@ -340,6 +340,83 @@ fn diff_subcommand_warns_on_removed_but_in_history_and_errors_on_new() {
     assert!(stdout.contains("rotate this key"));
 }
 
+#[test]
+fn sarif_output_is_valid_2_1_0_and_redacted() {
+    let fx = leaky_repo();
+    let out = swordfish()
+        .args(["scan", "--format", "sarif"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(!text.contains(&aws_key()));
+    let sarif: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(sarif["version"], "2.1.0");
+    assert_eq!(sarif["runs"][0]["tool"]["driver"]["name"], "swordfish");
+    assert_eq!(
+        sarif["runs"][0]["results"][0]["ruleId"],
+        "aws-access-key-id"
+    );
+    assert_eq!(sarif["runs"][0]["results"][0]["level"], "warning");
+}
+
+#[test]
+fn baseline_suppresses_acknowledged_fingerprints() {
+    let fx = leaky_repo();
+    let dir = tempfile::tempdir().unwrap();
+    let baseline = dir.path().join("baseline.json");
+
+    let first = swordfish()
+        .args(["scan", "--format", "json"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(first.status.code(), Some(1));
+    std::fs::write(&baseline, &first.stdout).unwrap();
+
+    // Scanning with the JSON report as baseline suppresses all acknowledged findings -> exit 0
+    let suppressed = swordfish()
+        .args(["scan", "--format", "json", "--baseline"])
+        .arg(&baseline)
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(suppressed.status.code(), Some(0));
+    let report: serde_json::Value = serde_json::from_slice(&suppressed.stdout).unwrap();
+    assert!(report["findings"].as_array().unwrap().is_empty());
+}
+
+#[test]
+fn staged_mode_scans_only_git_index_for_pre_commit_hooks() {
+    let fx = Fixture::new();
+    fx.commit("HEAD", &[], &[("README.md", b"clean\n")], T0, "Alice");
+
+    // Stage a secret file via `git add` without committing
+    let secret = format!("GH_TOKEN={}\n", github_token());
+    std::fs::write(fx.path().join(".env"), secret).unwrap();
+    let add = std::process::Command::new("git")
+        .current_dir(fx.path())
+        .args(["add", ".env"])
+        .status()
+        .unwrap();
+    assert!(add.success());
+
+    let out = swordfish()
+        .args(["scan", "--staged", "--format", "json"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["stats"]["findings"], 1);
+    assert_eq!(report["findings"][0]["rule_id"], "github-token");
+    assert_eq!(report["findings"][0]["status"], "staged");
+    assert_eq!(report["findings"][0]["reachable_via"], "staged");
+    assert_eq!(report["findings"][0]["locations"][0]["path"], ".env");
+    assert_eq!(report["findings"][0]["locations"][0]["line"], 1);
+}
+
 fn snapshot(root: &std::path::Path) -> Vec<(String, u64, std::time::SystemTime)> {
     let mut out = Vec::new();
     let mut stack = vec![root.to_path_buf()];

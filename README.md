@@ -40,19 +40,21 @@ the binary is `swordfish`.
 ## Usage
 
 ```sh
-swordfish scan [PATH] [--format pretty|json|html] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only] [--verify --verify-scope FILE]
-swordfish github OWNER/REPO [--format pretty|json|html] [--no-forks] [--max-forks N] [--state FILE]
+swordfish scan [PATH] [--format pretty|json|html|sarif] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only] [--staged] [--baseline FILE] [--verify --verify-scope FILE]
+swordfish github OWNER/REPO [--format pretty|json|html|sarif] [--no-forks] [--max-forks N] [--state FILE] [--baseline FILE]
 swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
 ```
 
 | option | meaning |
 |---|---|
 | `PATH` | any directory inside the repository (default `.`) |
-| `--format` | `pretty` (default, colour on a TTY, honours `NO_COLOR`), `json` (schema v1), or `html` (self-contained offline timeline) |
+| `--format` | `pretty` (default, colour on a TTY, honours `NO_COLOR`), `json` (schema v1), `html` (self-contained offline timeline), or `sarif` (SARIF 2.1.0 for GitHub Code Scanning) |
 | `--rules FILE` | extra rules in the frozen `rules` v1 TOML format (see [docs/RULES.md](docs/RULES.md)) |
 | `--max-blob-size N` | skip blobs larger than N bytes (default 1048576) |
 | `--show-secrets` | print secrets in full instead of `AKIA****` (prints a warning) |
 | `--refs-only` | only scan commits reachable from refs (skip reflog and dangling objects) |
+| `--staged` | (`scan`) scan only blobs staged in the git index (fast pre-commit hook mode) |
+| `--baseline FILE` | suppress acknowledged fingerprints from a JSON report, TOML (`fingerprints = [...]`), or line-delimited file |
 | `--verify` | opt-in live-secret verification against provider APIs (requires `--verify-scope`) |
 | `--verify-scope FILE` | TOML file listing `allowed_repos` you are authorised to test (fail-closed) |
 | `--no-forks` | (`github`) skip fork network enumeration |
@@ -189,14 +191,15 @@ The full schema and the exact timeline definitions are in
 
 ## Built-in rules
 
-30 built-in rules covering AWS access key IDs and secret keys, GitHub classic
+31 built-in rules covering AWS access key IDs and secret keys, GitHub classic
 and fine-grained tokens, Slack tokens and webhooks, Stripe secret keys, Google
 API keys, OpenAI, Anthropic, GitLab, SendGrid, Twilio, npm, PyPI, Shopify,
 DigitalOcean, Databricks, Hugging Face, Linear, Supabase, Postman, HashiCorp
 Vault, Discord webhooks, `age` secret keys, crates.io tokens, database URLs
-with embedded passwords, private key blocks, JWTs, and a generic high-entropy
-assignment rule. Published example values such as `AKIAIOSFODNN7EXAMPLE` are
-allowlisted. See [docs/RULES.md](docs/RULES.md) for the frozen `rules` v1 spec.
+with embedded passwords, XML/appSettings secret attributes, private key blocks,
+JWTs, and a generic high-entropy assignment rule. Published example values such
+as `AKIAIOSFODNN7EXAMPLE` are allowlisted. See [docs/RULES.md](docs/RULES.md)
+for the frozen `rules` v1 spec.
 
 ### Custom rules
 
@@ -236,16 +239,20 @@ runs a hyperfine comparison against gitleaks; see [bench/README.md](bench/README
 
 On the labeled synthetic corpus (238 fake secrets planted across branches, tags,
 deleted files, merge commits, and unreachable/reflog commits, plus 57 decoys)
-for default seed `20261009`, swordfish v1.0 achieves:
+for default seed `20261009`, swordfish v1.1 achieves:
 
-- **94.3%** in-scope recall (100.0% on merge-commit-only secrets, **100.0%** on
+- **98.3%** in-scope recall (100.0% on merge-commit-only secrets, **100.0%** on
   unreachable/reflog commits)
 - **100.0%** recall across all 10 third-party provider families (50/50: OpenAI,
   Anthropic, GitLab, SendGrid, Twilio, npm, PyPI, Shopify, DigitalOcean,
   Databricks)
-- **99.5% precision** (`220/221`, **0/57** decoys flagged, `0.969` F1)
-- **100.0% leak timeline accuracy** (216/216 exact matches on `status`,
+- **100.0% precision** (`227/227`, **0/57** decoys flagged, **`0.991` F1**)
+- **100.0% leak timeline accuracy** (223/223 exact matches on `status`,
   `introduced`, `removed`, `exposure_days`, `refs`, and `locations`)
+
+Across four independent seeds (`20261009`, `1`, `2`, `3`): **900/900 true
+positives (100.0% precision, 0/228 decoys flagged)**, **100.0% third-party
+provider recall (200/200)**, and **100.0% exact timeline accuracy (884/884)**.
 
 Methodology and full tables are in [bench/accuracy/](bench/accuracy/README.md).
 

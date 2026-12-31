@@ -211,6 +211,34 @@ keywords = ["://"]
 stopwords = ["example", "password", "changeme", "placeholder", "secret", "dummy", "${", "<"]
 
 [[rules]]
+id = "xml-config-secret"
+description = "XML/appSettings secret attribute"
+regex = '''(?i-u)(?:key|name)\s*=\s*["'][^"']*(?:access|auth|api|credential|creds|key|passwd|password|secret|token)[^"']*["']\s+value\s*=\s*["']([0-9A-Za-z\-_.=+/!@#$%^&*]{10,200})["']'''
+entropy = 3.5
+keywords = ["value="]
+
+[[rules.allowlists]]
+description = "Variable references, hashes, UUIDs, public keys and obvious placeholders"
+regexes = [
+  '''^[A-Za-z_.\-]+$''',
+  '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
+  '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.)''',
+  '''^[A-Za-z][A-Za-z0-9]{0,15}(?:[_.\-][A-Za-z0-9]{1,15})+=?$''',
+  '''^/(?:usr|home|etc|var|opt|tmp|bin|sbin|lib|Users|root)/''',
+  '''^(?:\.{1,2}/)?(?:[A-Za-z0-9_.\-]+/)+[A-Za-z0-9_\-]+\.[A-Za-z]{1,6}$''',
+  '''^[0-9a-f]{32,64}$''',
+  '''^(?:[A-Za-z0-9_.-]+-)?[0-9a-f]{40}$''',
+  '''^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$''',
+  '''^pk_(?:test|live|prod)_''',
+]
+stopwords = ["example", "sample", "placeholder", "changeme", "xxxxxxxx", "your_", "dummy", "redacted", "<", "${"]
+
+[[rules.allowlists]]
+description = "Public key fields"
+regexTarget = "line"
+regexes = ['''(?i)\bpublic[_-]?key\b''']
+
+[[rules]]
 id = "generic-api-key"
 description = "Generic high-entropy secret assignment"
 regex = '''(?i-u)(?:access|auth|api|credential|creds|key|passwd|password|secret|token)[a-z0-9_.-]{0,20}[\s'"]{0,3}(?:=|>|:{1,3}=|\|\||:|=>|\?=|,)[\s'"`=]{0,5}([0-9a-z\-_.=+/!@#$%^&*]{10,200})(?:['"`\s;,]|\\[nr]|$)'''
@@ -224,6 +252,7 @@ paths = [
 ]
 regexes = [
   '''^[A-Za-z_.\-]+$''',
+  '''^[a-z][a-z0-9_-]*(?:/[a-z][a-z0-9_-]*)+$''',
   '''^(?:process\.env|os\.environ|env\.|self\.|this\.|config\.|settings\.)''',
   '''^[A-Za-z][A-Za-z0-9]{0,15}(?:[_.\-][A-Za-z0-9]{1,15})+=?$''',
   '''^/(?:usr|home|etc|var|opt|tmp|bin|sbin|lib|Users|root)/''',
