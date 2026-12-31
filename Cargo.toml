@@ -1,6 +1,6 @@
 [package]
 name = "swordfish-git"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 rust-version = "1.88"
 description = "Hunts secrets in git history and tells the story of each leak: when it appeared, when it was removed, and who can still reach it."

@@ -600,7 +600,7 @@ mod tests {
             );
         }
 
-        // Negative decoys for database URLs and secret-manager paths
+        // Negative decoys for database URLs, secret-manager paths, and keyword-arg calls
         assert!(hits(&d, "DATABASE_URL=postgres://localhost/app\n").is_empty());
         assert!(hits(
             &d,
@@ -608,6 +608,7 @@ mod tests {
         )
         .is_empty());
         assert!(hits(&d, "secret_name = \"prod/db/credentials\"\n").is_empty());
+        assert!(hits(&d, "return Client(token=DIGITALOCEAN_TOKEN)\n").is_empty());
 
         // XML / .NET appSettings secret detection
         let xml = r#"<add key="clientSecret" value="q8Zr4Lp2Vx9Nm3Kt7Yw1" />"#;

@@ -253,21 +253,19 @@ runs a hyperfine comparison against gitleaks; see [bench/README.md](bench/README
 ## Accuracy
 
 On the labeled synthetic corpus (238 fake secrets planted across branches, tags,
-deleted files, merge commits, and unreachable/reflog commits, plus 57 decoys)
-for default seed `20261009`, swordfish v1.1 achieves:
+deleted files, merge commits, and unreachable/reflog commits, plus 57 decoys),
+swordfish v1.2.1 achieves **100.0% precision across all 6 benchmark seeds**
+(`1,365/1,365` true positives, **0 false positives**, **0/342** decoys flagged)
+and **100.0% exact leak timeline accuracy** (`1,341/1,341`):
 
-- **98.3%** in-scope recall (100.0% on merge-commit-only secrets, **100.0%** on
-  unreachable/reflog commits)
-- **100.0%** recall across all 10 third-party provider families (50/50: OpenAI,
-  Anthropic, GitLab, SendGrid, Twilio, npm, PyPI, Shopify, DigitalOcean,
-  Databricks)
-- **100.0% precision** (`227/227`, **0/57** decoys flagged, **`0.991` F1**)
-- **100.0% leak timeline accuracy** (223/223 exact matches on `status`,
-  `introduced`, `removed`, `exposure_days`, `refs`, and `locations`)
-
-Across four independent seeds (`20261009`, `1`, `2`, `3`): **900/900 true
-positives (100.0% precision, 0/228 decoys flagged)**, **100.0% third-party
-provider recall (200/200)**, and **100.0% exact timeline accuracy (884/884)**.
+| Seed | In-scope recall (n=176) | Reachable text-blob recall (n=226) | Third-party providers (n=50) | Unreachable/reflog (n=4) | Precision | F1 | Decoys (n=57) | Exact timeline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `20261009` | **98.9%** | **99.1%** (224/226) | **100.0%** | **100.0%** | **100.0%** (228/228) | **0.994** | **0** | **224/224 (100%)** |
+| `1` | **100.0%** | **100.0%** (226/226) | **100.0%** | **100.0%** | **100.0%** (230/230) | **1.000** | **0** | **226/226 (100%)** |
+| `2` | **97.2%** | **97.8%** (221/226) | **100.0%** | **100.0%** | **100.0%** (225/225) | **0.986** | **0** | **221/221 (100%)** |
+| `3` | **98.3%** | **98.7%** (223/226) | **100.0%** | **100.0%** | **100.0%** (227/227) | **0.991** | **0** | **223/223 (100%)** |
+| `4` | **99.4%** | **99.6%** (225/226) | **100.0%** | **100.0%** | **100.0%** (229/229) | **0.997** | **0** | **225/225 (100%)** |
+| `5` | **97.7%** | **98.2%** (222/226) | **100.0%** | **100.0%** | **100.0%** (226/226) | **0.989** | **0** | **222/222 (100%)** |
 
 Methodology and full tables are in [bench/accuracy/](bench/accuracy/README.md).
 
