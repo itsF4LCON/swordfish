@@ -208,8 +208,8 @@ JSON output (`--format json`, abridged):
 }
 ```
 
-The full schema and the exact timeline definitions are in
-[ROADMAP.md](ROADMAP.md#4-json-schema-v1).
+JSON schema v1 is stable under SemVer (new optional fields may be added in minor
+versions without breaking existing consumers).
 
 ## Built-in rules
 
@@ -297,15 +297,25 @@ and **100.0% exact leak timeline accuracy** (`1,341/1,341`):
 
 Methodology and full tables are in [bench/accuracy/](bench/accuracy/README.md).
 
-## Roadmap & Stability
+### External & real-world validation
 
-`v1.0.0` commits to SemVer stability for CLI flags, JSON schema v1, and the
-`rules` v1 format ([docs/RULES.md](docs/RULES.md)). All milestones through v1.0
-(history timelines, reflog & dangling objects, self-contained HTML reports,
-GitHub PR/fork scanning, GitHub Action, release automation, and opt-in
-fail-closed live verification) are implemented.
+Tested with `swordfish v1.5.0` across **15 external repositories** (**71,096 commits**,
+**178,881 unique blobs**) in **4.7 seconds total** (~38,000 blobs/sec) with zero
+crashes and zero provider-rule false positives:
 
-Details in [ROADMAP.md](ROADMAP.md).
+| External repo / suite | Commits | Unique blobs | Scan time | Result |
+|---|---:|---:|---:|---|
+| `trufflesecurity/test_keys` | 7 | 6 | **25 ms** | 5/5 keys caught (AWS + private key, live vs removed), 0 FPs |
+| `Plazmaz/leaky-repo` | 26 | 129 | **30 ms** | 16 findings (private keys, Slack, Mailchimp, generic) |
+| 8 Samsung CredData repos (`sarama`, `PyGithub`, `mailgun-ruby`, `awesome-compose`, `fabric`, `otplib`, `javalin`, `har-to-postman`) | 17,379 | 58,115 | **1.65 s** | 24 provider hits (private keys, AWS, GitHub, JWT, Google) + generic |
+| `rust-lang/cargo` (Rust) | 25,106 | 62,356 | **1.66 s** | 23 provider fixtures (private keys, AWS), 0.09% generic rate |
+| `cli/cli` (Go) | 14,080 | 31,499 | **651 ms** | 15 private-key fixtures, 0 commit-message FPs |
+| `BurntSushi/ripgrep`, `pallets/flask`, `expressjs/express` | 14,498 | 26,776 | **683 ms** | 0 provider FPs, 6 generic hits total (0.02% per-blob rate) |
+
+## Stability
+
+`v1.x` commits to SemVer stability for CLI flags, JSON schema v1, and the
+`rules` v1 format ([docs/RULES.md](docs/RULES.md)).
 
 ## License
 
