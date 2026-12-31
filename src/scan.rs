@@ -655,7 +655,7 @@ fn append_commit_message_findings(
     }
 }
 
-fn collect_remotes(repo: &gix::Repository) -> (HashSet<String>, Vec<String>) {
+pub(crate) fn collect_remotes(repo: &gix::Repository) -> (HashSet<String>, Vec<String>) {
     let mut public = HashSet::new();
     let mut urls = Vec::new();
     let config = repo.config_snapshot();
@@ -721,18 +721,18 @@ fn extract_host(url: &str) -> Option<&str> {
     None
 }
 
-fn open_repo(path: &Path) -> Result<gix::Repository> {
+pub(crate) fn open_repo(path: &Path) -> Result<gix::Repository> {
     gix::discover_opts(path, Default::default(), gix::open::Options::isolated())
         .with_context(|| format!("{} is not inside a git repository", path.display()))
 }
 
-fn thread_repo(shared: &gix::ThreadSafeRepository) -> gix::Repository {
+pub(crate) fn thread_repo(shared: &gix::ThreadSafeRepository) -> gix::Repository {
     let mut repo = shared.to_thread_local();
     repo.object_cache_size_if_unset(OBJECT_CACHE_BYTES);
     repo
 }
 
-fn diff_all(
+pub(crate) fn diff_all(
     shared: &gix::ThreadSafeRepository,
     graph: &Graph,
     missing: &AtomicUsize,

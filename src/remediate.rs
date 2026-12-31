@@ -114,6 +114,7 @@ pub struct RemediationJson {
 
 pub fn build_remediation(
     rule_id: &str,
+    secret: &[u8],
     status: Status,
     reachable_via: ReachableVia,
     refs: &[String],
@@ -123,66 +124,128 @@ pub fn build_remediation(
     RemediationJson {
         revoke_url: revoke_url_for(rule_id),
         blast_radius: summarize_blast_radius(status, reachable_via, refs, reflogs),
-        purge_command: build_purge_command(rule_id, status, locations),
+        purge_command: build_purge_command(rule_id, secret, status, locations),
     }
 }
 
+pub fn is_private_key_secret(secret: &[u8]) -> bool {
+    secret
+        .windows(b"-----BEGIN".len())
+        .any(|w| w == b"-----BEGIN")
+        && secret
+            .windows(b"PRIVATE KEY".len())
+            .any(|w| w == b"PRIVATE KEY")
+}
+
 pub fn revoke_url_for(rule_id: &str) -> Option<&'static str> {
-    match rule_id {
-        "aws-access-key-id" | "aws-secret-access-key" => {
+    let norm = rule_id.to_ascii_lowercase().replace(['_', ' '], "-");
+    match norm.as_str() {
+        "aws-access-key-id" | "aws-secret-access-key" | "aws" | "aws-access-token" => {
             Some("https://console.aws.amazon.com/iam/home#/security_credentials")
         }
-        "github-token" | "github-fine-grained-pat" => Some("https://github.com/settings/tokens"),
-        "gitlab-pat" => Some("https://gitlab.com/-/user_settings/personal_access_tokens"),
-        "slack-token" | "slack-webhook-url" => Some("https://api.slack.com/apps"),
-        "stripe-secret-key" => Some("https://dashboard.stripe.com/apikeys"),
-        "google-api-key" | "gcp-service-account-key" => {
+        "github-token"
+        | "github-fine-grained-pat"
+        | "github"
+        | "github-pat"
+        | "github-oauth"
+        | "github-app-token"
+        | "github-refresh-token" => Some("https://github.com/settings/tokens"),
+        "gitlab-pat" | "gitlab" => Some("https://gitlab.com/-/user_settings/personal_access_tokens"),
+        "slack-token"
+        | "slack-webhook-url"
+        | "slack"
+        | "slack-webhook"
+        | "slack-bot-token"
+        | "slack-user-token"
+        | "slack-app-token" => Some("https://api.slack.com/apps"),
+        "stripe-secret-key" | "stripe" | "stripe-access-token" => {
+            Some("https://dashboard.stripe.com/apikeys")
+        }
+        "google-api-key" | "gcp-service-account-key" | "gcp" | "gcp-api-key" => {
             Some("https://console.cloud.google.com/apis/credentials")
         }
-        "openai-api-key" => Some("https://platform.openai.com/api-keys"),
-        "anthropic-api-key" => Some("https://console.anthropic.com/settings/keys"),
-        "sendgrid-api-key" => Some("https://app.sendgrid.com/settings/api_keys"),
-        "twilio-api-key" => Some("https://console.twilio.com/us1/account/keys-credentials/api-keys"),
-        "npm-token" => Some("https://www.npmjs.com/settings/~/tokens"),
-        "pypi-token" => Some("https://pypi.org/manage/account/token/"),
-        "shopify-token" => Some("https://admin.shopify.com/settings/apps/development"),
-        "digitalocean-token" => Some("https://cloud.digitalocean.com/account/api/tokens"),
-        "databricks-token" => Some("https://docs.databricks.com/en/dev-tools/auth/pat.html"),
-        "huggingface-token" => Some("https://huggingface.co/settings/tokens"),
-        "linear-api-key" => Some("https://linear.app/settings/api"),
-        "supabase-secret-key" => Some("https://supabase.com/dashboard/project/_/settings/api"),
-        "postman-api-key" => Some("https://go.postman.co/settings/me/api-keys"),
-        "discord-webhook-url" => Some("https://discord.com/developers/applications"),
-        "crates-io-token" => Some("https://crates.io/settings/tokens"),
-        "cloudflare-api-token" => Some("https://dash.cloudflare.com/profile/api-tokens"),
-        "vercel-token" => Some("https://vercel.com/account/tokens"),
-        "resend-api-key" => Some("https://resend.com/api-keys"),
-        "planetscale-token" => Some("https://app.planetscale.com/~/settings/service-tokens"),
-        "neon-api-key" => Some("https://console.neon.tech/app/settings/api-keys"),
-        "doppler-token" => Some("https://dashboard.doppler.com/workplace"),
-        "flyio-token" => Some("https://fly.io/user/personal_access_tokens"),
-        "render-api-key" => Some("https://dashboard.render.com/u/settings#api-keys"),
-        "terraform-cloud-token" => Some("https://app.terraform.io/app/settings/tokens"),
-        "docker-hub-pat" => Some("https://app.docker.com/settings/personal-access-tokens"),
-        "rubygems-api-key" => Some("https://rubygems.org/profile/api_keys"),
-        "nuget-api-key" => Some("https://www.nuget.org/account/apikeys"),
-        "mailgun-api-key" => Some("https://app.mailgun.com/settings/api_security"),
-        "mailchimp-api-key" => Some("https://us1.admin.mailchimp.com/account/api/"),
-        "sentry-auth-token" => Some("https://sentry.io/settings/account/api/auth-tokens/"),
-        "grafana-token" => Some("https://grafana.com/profile/api-keys"),
-        "square-access-token" => Some("https://developer.squareup.com/apps"),
-        "tailscale-key" => Some("https://login.tailscale.com/admin/settings/keys"),
-        "groq-api-key" => Some("https://console.groq.com/keys"),
-        "perplexity-api-key" => Some("https://www.perplexity.ai/settings/api"),
-        "replicate-api-token" => Some("https://replicate.com/account/api-tokens"),
-        "xai-api-key" => Some("https://console.x.ai/"),
-        "pulumi-access-token" => Some("https://app.pulumi.com/account/tokens"),
-        "atlassian-api-token" => {
+        "openai-api-key" | "openai" => Some("https://platform.openai.com/api-keys"),
+        "anthropic-api-key" | "anthropic" => Some("https://console.anthropic.com/settings/keys"),
+        "sendgrid-api-key" | "sendgrid" | "sendgrid-api-token" => {
+            Some("https://app.sendgrid.com/settings/api_keys")
+        }
+        "twilio-api-key" | "twilio" => {
+            Some("https://console.twilio.com/us1/account/keys-credentials/api-keys")
+        }
+        "npm-token" | "npm" | "npm-access-token" => {
+            Some("https://www.npmjs.com/settings/~/tokens")
+        }
+        "pypi-token" | "pypi" | "pypi-upload-token" => {
+            Some("https://pypi.org/manage/account/token/")
+        }
+        "shopify-token" | "shopify" | "shopify-access-token" | "shopify-private-app-access-token" => {
+            Some("https://admin.shopify.com/settings/apps/development")
+        }
+        "digitalocean-token" | "digitalocean" | "digitalocean-pat" => {
+            Some("https://cloud.digitalocean.com/account/api/tokens")
+        }
+        "databricks-token" | "databricks" | "databricks-api-token" => {
+            Some("https://docs.databricks.com/en/dev-tools/auth/pat.html")
+        }
+        "huggingface-token" | "huggingface" | "huggingface-access-token" => {
+            Some("https://huggingface.co/settings/tokens")
+        }
+        "linear-api-key" | "linear" => Some("https://linear.app/settings/api"),
+        "supabase-secret-key" | "supabase" => {
+            Some("https://supabase.com/dashboard/project/_/settings/api")
+        }
+        "postman-api-key" | "postman" | "postman-api-token" => {
+            Some("https://go.postman.co/settings/me/api-keys")
+        }
+        "discord-webhook-url" | "discord" | "discord-webhook" => {
+            Some("https://discord.com/developers/applications")
+        }
+        "crates-io-token" | "crates-io" => Some("https://crates.io/settings/tokens"),
+        "cloudflare-api-token" | "cloudflare" | "cloudflare-api-key" => {
+            Some("https://dash.cloudflare.com/profile/api-tokens")
+        }
+        "vercel-token" | "vercel" => Some("https://vercel.com/account/tokens"),
+        "resend-api-key" | "resend" => Some("https://resend.com/api-keys"),
+        "planetscale-token" | "planetscale" | "planetscale-api-token" => {
+            Some("https://app.planetscale.com/~/settings/service-tokens")
+        }
+        "neon-api-key" | "neon" => Some("https://console.neon.tech/app/settings/api-keys"),
+        "doppler-token" | "doppler" | "doppler-api-token" => {
+            Some("https://dashboard.doppler.com/workplace")
+        }
+        "flyio-token" | "flyio" => Some("https://fly.io/user/personal_access_tokens"),
+        "render-api-key" | "render" => Some("https://dashboard.render.com/u/settings#api-keys"),
+        "terraform-cloud-token" | "terraform" | "terraform-cloud" => {
+            Some("https://app.terraform.io/app/settings/tokens")
+        }
+        "docker-hub-pat" | "dockerhub" | "docker-hub" => {
+            Some("https://app.docker.com/settings/personal-access-tokens")
+        }
+        "rubygems-api-key" | "rubygems" => Some("https://rubygems.org/profile/api_keys"),
+        "nuget-api-key" | "nuget" => Some("https://www.nuget.org/account/apikeys"),
+        "mailgun-api-key" | "mailgun" | "mailgun-private-api-token" => {
+            Some("https://app.mailgun.com/settings/api_security")
+        }
+        "mailchimp-api-key" | "mailchimp" => Some("https://us1.admin.mailchimp.com/account/api/"),
+        "sentry-auth-token" | "sentry" | "sentry-access-token" => {
+            Some("https://sentry.io/settings/account/api/auth-tokens/")
+        }
+        "grafana-token" | "grafana" | "grafana-api-key" => {
+            Some("https://grafana.com/profile/api-keys")
+        }
+        "square-access-token" | "square" => Some("https://developer.squareup.com/apps"),
+        "tailscale-key" | "tailscale" => Some("https://login.tailscale.com/admin/settings/keys"),
+        "groq-api-key" | "groq" => Some("https://console.groq.com/keys"),
+        "perplexity-api-key" | "perplexity" => Some("https://www.perplexity.ai/settings/api"),
+        "replicate-api-token" | "replicate" => Some("https://replicate.com/account/api-tokens"),
+        "xai-api-key" | "xai" => Some("https://console.x.ai/"),
+        "pulumi-access-token" | "pulumi" => Some("https://app.pulumi.com/account/tokens"),
+        "atlassian-api-token" | "atlassian" => {
             Some("https://id.atlassian.com/manage-profile/security/api-tokens")
         }
-        "notion-api-token" => Some("https://www.notion.so/profile/integrations"),
-        "figma-pat" => Some("https://www.figma.com/developers/api#access-tokens"),
-        "azure-storage-key" => Some("https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Storage%2FStorageAccounts"),
+        "notion-api-token" | "notion" => Some("https://www.notion.so/profile/integrations"),
+        "figma-pat" | "figma" => Some("https://www.figma.com/developers/api#access-tokens"),
+        "azure-storage-key" | "azure" => Some("https://portal.azure.com/#view/HubsExtension/BrowseResource/resourceType/Microsoft.Storage%2FStorageAccounts"),
         _ => None,
     }
 }
@@ -254,7 +317,12 @@ fn summarize_blast_radius(
     }
 }
 
-fn build_purge_command(rule_id: &str, status: Status, locations: &[Location]) -> Option<String> {
+fn build_purge_command(
+    rule_id: &str,
+    secret: &[u8],
+    status: Status,
+    locations: &[Location],
+) -> Option<String> {
     if status == Status::Filesystem {
         return None;
     }
@@ -274,7 +342,10 @@ fn build_purge_command(rule_id: &str, status: Status, locations: &[Location]) ->
             "git reflog expire --expire=now --all && git gc --prune=now --aggressive".to_string(),
         );
     }
-    if rule_id == "private-key" {
+    let is_pk = rule_id.eq_ignore_ascii_case("private-key")
+        || rule_id.eq_ignore_ascii_case("privatekey")
+        || is_private_key_secret(secret);
+    if is_pk {
         return Some(
             "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt && rm ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with one line (escape every + as \\+ or pick a line without +): regex:(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----(?:(?!-----END).)*?<UNIQUE_LINE>(?:(?!-----END).)*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----==>***REMOVED*** (delete ../swordfish-replace.txt afterwards even if filter-repo fails)"
                 .to_string(),
@@ -308,6 +379,7 @@ mod tests {
     fn summarizes_blast_radius_and_revoke_url() {
         let rem = build_remediation(
             "github-token",
+            b"ghp_example",
             Status::RemovedButInHistory,
             ReachableVia::Refs,
             &[
@@ -332,6 +404,7 @@ mod tests {
 
         let pem = build_remediation(
             "private-key",
+            b"-----BEGIN RSA PRIVATE KEY-----\nabc\n-----END RSA PRIVATE KEY-----",
             Status::LiveInHead,
             ReachableVia::Refs,
             &["refs/heads/main".into()],

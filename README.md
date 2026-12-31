@@ -1,20 +1,21 @@
 # swordfish
 
-**Secrets you deleted still haunt your history.**
+**Reconstruct the full git timeline of every leaked secret.**
 
-You commit an AWS key. A week later you notice, delete the file and push a
+You commit an AWS key. A week later you notice, delete the file, and push a
 "remove secrets" commit. The key is still there: in every clone, in every tag
 cut before the fix, and on every branch that forked before it.
 
-swordfish finds secrets across git history — including merge-only commits,
-deleted branches, reflogs, old stashes, dangling commits, orphan blobs, commit
-messages, K8s `Secret` base64, and `.gz`/`.tar.gz`/`.zip` archives — and tells
-**the story of each leak**: when it appeared, when it was "removed", how long
-it was exposed, who can still reach it, and how to revoke or purge it.
+swordfish tells **the story of each leak**: when it was introduced, when it was
+"removed", how long it was exposed, and every branch, tag, PR/MR ref, fork,
+reflog, and dangling object that still holds it. Use it standalone (`swordfish
+scan`) or **pipe findings from Gitleaks, Betterleaks, TruffleHog, or Kingfisher
+into `swordfish trace`** to keep their detection rules while adding git-DAG
+timeline forensics.
 
-`swordfish scan` is **read-only** and makes **no network calls** by default.
-Network access is strictly opt-in (`swordfish github`, `swordfish gitlab`, and
-`--verify --verify-scope FILE`).
+`swordfish scan` and `swordfish trace` are **read-only** and make **no network
+calls** by default. Network access is strictly opt-in (`swordfish github`,
+`swordfish gitlab`, and `--verify --verify-scope FILE`).
 
 ## Example
 
@@ -56,6 +57,25 @@ scanned 4 commits across 2 refs · 3 unique blobs (3 scanned, 0 binary, 0 too la
 See you, space cowboy...
 ```
 
+## Trace Existing Scanner Alerts (`swordfish trace`)
+
+Already running Gitleaks, Betterleaks, TruffleHog, or Kingfisher? Pipe their
+reports straight into `swordfish trace` — format is auto-detected, secrets stay
+out of shell history, and you get the full git-DAG timeline, reachability, and
+safe `git filter-repo` commands for every hit:
+
+```sh
+gitleaks git --report-format json --report-path - . | swordfish trace .
+betterleaks auto --output - . | swordfish trace .
+trufflehog git file://. --json | swordfish trace .
+kingfisher scan --format json . | swordfish trace .
+swordfish trace --from sarif --input report.sarif .
+swordfish trace --from raw --input ../secret.txt .
+```
+
+Pass `--strict` to exit `2` if an imported report contains redacted secrets
+(e.g. Gitleaks run with `--redact`).
+
 ## Install
 
 Download a signed prebuilt binary for Linux, macOS, or Windows from
@@ -76,6 +96,7 @@ are also included.
 
 ```sh
 swordfish scan [PATH] [--format pretty|json|html|sarif] [--staged] [--dir] [--baseline FILE]
+swordfish trace [PATH] [--from auto|gitleaks|betterleaks|trufflehog|kingfisher|sarif|raw] [--input FILE] [--strict]
 swordfish github OWNER/REPO [--format pretty|json|html|sarif] [--no-forks] [--state FILE]
 swordfish gitlab GROUP/PROJECT [--format pretty|json|html|sarif] [--no-forks] [--state FILE]
 swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
@@ -117,20 +138,32 @@ repo configs by default, downloads release binaries checksum-verified (and
 signature-checked when `cosign` is available) when pinned to a release tag, and
 annotates removal commits with `"Rotate this key"`.
 
-## Speed & Accuracy
+## Benchmarks & Honest Tradeoffs
 
-- **Speed:** Deduplicates blobs across history, prunes unchanged subtrees, and
-  runs a two-stage Aho-Corasick + regex pipeline in parallel with rayon. Scans
-  `rust-lang/cargo` (25k commits, 62k blobs) in **1.66 s** and `cli/cli` (14k
-  commits, 31k blobs) in **651 ms**.
-- **Accuracy (synthetic corpus):** On our author-built **synthetic** 6-seed
-  benchmark (`bench/accuracy/`, measured with a local `--release` build of
-  `v1.5.3`), swordfish achieves **98.9% in-scope / 99.1% reachable recall** on
-  the default seed (`100.0%` on seed 1), **100.0% precision** across all 6 seeds
-  (`0/342` decoys), and **100.0% leak timeline accuracy**. Across **15 external
-  OSS repositories** (71k commits, 179k blobs), it completed in **4.7 s** with
-  **0** provider-rule false positives. Full methodology, limits, and tables are
-  in [bench/accuracy/README.md](bench/accuracy/README.md).
+- **Third-party labeled head-to-head (Samsung CredData):** Across 25 pinned
+  open-source repositories (1,061 human-reviewed files, 1,480 labeled true
+  secrets, 3,377 labeled false positives) in offline default mode,
+  **Betterleaks 2.0.3** (`49.4%` recall, `0.604` F1, `0.76 s`) and **Gitleaks
+  8.30.1** (`24.6%` recall, `0.376` F1, `1.26 s`) beat standalone **swordfish
+  1.6.0** (`18.0%` recall, `0.286` F1, `1.33 s`), while swordfish matches
+  Gitleaks on Private Keys (`97.1%`), JWTs (`100.0%`), and AWS (`68.8%`).
+  Kingfisher (`91.0%` labeled precision) and TruffleHog lead on live provider
+  verification. Full per-category tables, pinned commits, and methodology are
+  in [bench/creddata/RESULTS.md](bench/creddata/RESULTS.md). That coverage gap
+  is why `swordfish trace` exists: pair Betterleaks/Gitleaks/TruffleHog/Kingfisher
+  detection with swordfish's git-DAG timeline forensics.
+- **Speed (full git history):** Deduplicates blobs across history, prunes
+  unchanged subtrees, and runs a two-stage Aho-Corasick + regex pipeline in
+  parallel with rayon. Scans `rust-lang/cargo` (25k commits, 62k blobs) in
+  **1.66 s** and `cli/cli` (14k commits, 31k blobs) in **651 ms**.
+- **Timeline & git edge-case accuracy (synthetic corpus):** On our author-built
+  **synthetic** 6-seed git-history benchmark (`bench/accuracy/`, measured with
+  a local `--release` build of `v1.5.3`; detection rules unchanged in `v1.6.0`),
+  swordfish achieves **100.0% leak timeline accuracy** (exact intro/removal
+  commits, evil merges, reflogs, dangling objects), **98.9% in-scope / 99.1%
+  reachable recall** on the default seed (`100.0%` on seed 1), and **100.0%
+  precision** (`0/342` decoys). Full methodology and limits are in
+  [bench/accuracy/README.md](bench/accuracy/README.md).
 
 ## Stability & License
 

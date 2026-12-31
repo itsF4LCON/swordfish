@@ -1,4 +1,4 @@
-use std::io::{IsTerminal, Write};
+use std::io::{IsTerminal, Read, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -22,7 +22,8 @@ use swordfish_git::sarif::render_sarif;
 use swordfish_git::scan::now_unix;
 use swordfish_git::verify::{require_scope_path, verify_findings, VerifyEndpoints};
 use swordfish_git::{
-    scan, scan_directory, scan_staged, ScanOptions, ScanResult, DEFAULT_MAX_BLOB_SIZE,
+    scan, scan_directory, scan_staged, trace, ScanOptions, ScanResult, TraceFormat, TraceOptions,
+    DEFAULT_MAX_BLOB_SIZE,
 };
 
 const EXIT_FINDINGS: u8 = 1;
@@ -44,6 +45,8 @@ struct Cli {
 enum Command {
     /// Scan a local git repository or directory (read-only, offline)
     Scan(ScanArgs),
+    /// Trace secrets from Gitleaks, Betterleaks, TruffleHog, Kingfisher, SARIF, or raw input through git history
+    Trace(TraceArgs),
     /// Scan a GitHub repository including PR refs and fork networks (opt-in network)
     Github(GithubArgs),
     /// Scan a GitLab project including MR refs and fork networks (opt-in network)
@@ -114,6 +117,53 @@ struct RulesArgs {
 enum RulesFormat {
     Pretty,
     Json,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum TraceFrom {
+    Auto,
+    Gitleaks,
+    Betterleaks,
+    Trufflehog,
+    Kingfisher,
+    Sarif,
+    Raw,
+}
+
+impl From<TraceFrom> for TraceFormat {
+    fn from(v: TraceFrom) -> Self {
+        match v {
+            TraceFrom::Auto => TraceFormat::Auto,
+            TraceFrom::Gitleaks => TraceFormat::Gitleaks,
+            TraceFrom::Betterleaks => TraceFormat::Betterleaks,
+            TraceFrom::Trufflehog => TraceFormat::Trufflehog,
+            TraceFrom::Kingfisher => TraceFormat::Kingfisher,
+            TraceFrom::Sarif => TraceFormat::Sarif,
+            TraceFrom::Raw => TraceFormat::Raw,
+        }
+    }
+}
+
+#[derive(clap::Args)]
+struct TraceArgs {
+    /// Git repository path to reconstruct timelines in
+    #[arg(default_value = ".")]
+    path: PathBuf,
+
+    /// Input format: auto-detect, gitleaks, betterleaks, trufflehog, kingfisher, sarif, or raw
+    #[arg(long, value_enum, default_value_t = TraceFrom::Auto)]
+    from: TraceFrom,
+
+    /// Read report or raw secrets from FILE instead of stdin (avoids shell history leaks)
+    #[arg(short, long, value_name = "FILE")]
+    input: Option<PathBuf>,
+
+    /// Fail with exit code 2 if any imported finding has a missing or redacted secret
+    #[arg(long)]
+    strict: bool,
+
+    #[command(flatten)]
+    common: CommonArgs,
 }
 
 #[derive(clap::Args)]
@@ -211,6 +261,7 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     let res = match cli.command {
         Command::Scan(args) => run_scan(args),
+        Command::Trace(args) => run_trace(args),
         Command::Github(args) => run_github(args),
         Command::Gitlab(args) => run_gitlab(args),
         Command::Diff(args) => run_diff(args),
@@ -315,6 +366,50 @@ fn run_scan(args: ScanArgs) -> anyhow::Result<u8> {
             ));
         }
     }
+    apply_baseline(&mut result, baseline.as_ref());
+    maybe_verify(&mut result, scope_path)?;
+    emit_output(&result, &args.common, now)
+}
+
+fn run_trace(args: TraceArgs) -> anyhow::Result<u8> {
+    let scope_path = require_scope_path(args.common.verify, args.common.verify_scope.as_deref())?;
+    let baseline = args
+        .common
+        .baseline
+        .as_deref()
+        .map(load_baseline)
+        .transpose()?;
+    if args.common.show_secrets {
+        eprintln!(
+            "swordfish: warning: --show-secrets prints secrets in full; do not share this output"
+        );
+    }
+
+    let input = match args.input.as_deref() {
+        Some(p) if p.as_os_str() != "-" => std::fs::read_to_string(p)
+            .map_err(|e| anyhow::anyhow!("cannot read trace input {}: {e}", p.display()))?,
+        _ => {
+            if std::io::stdin().is_terminal() {
+                anyhow::bail!(
+                    "no trace input on stdin; pipe a Gitleaks/TruffleHog report or pass --input <FILE>"
+                );
+            }
+            let mut buf = String::new();
+            std::io::stdin().read_to_string(&mut buf)?;
+            buf
+        }
+    };
+
+    let now = now_unix();
+    let mut result = trace(TraceOptions {
+        path: args.path,
+        input,
+        format: args.from.into(),
+        max_blob_size: args.common.max_blob_size.unwrap_or(DEFAULT_MAX_BLOB_SIZE),
+        now,
+        refs_only: args.common.refs_only,
+        strict: args.strict,
+    })?;
     apply_baseline(&mut result, baseline.as_ref());
     maybe_verify(&mut result, scope_path)?;
     emit_output(&result, &args.common, now)

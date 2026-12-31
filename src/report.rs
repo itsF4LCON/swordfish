@@ -171,6 +171,7 @@ impl Report {
                     verification: f.verification.clone(),
                     remediation: crate::remediate::build_remediation(
                         &rule.id,
+                        &f.secret,
                         f.status,
                         f.reachable_via,
                         &f.refs,
