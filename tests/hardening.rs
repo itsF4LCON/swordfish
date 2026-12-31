@@ -126,13 +126,15 @@ keywords = ["myorg_"]
 "#;
     std::fs::write(fx.path().join(".swordfish.toml"), cfg).unwrap();
 
-    // Default scan auto-discovers .swordfish.toml: finds myorg-token and skips fixtures/
+    // Default scan (non-CI) auto-discovers .swordfish.toml: finds myorg-token and skips fixtures/
     let out = swordfish()
+        .env_remove("CI")
         .args(["scan", "--format", "json"])
         .arg(fx.path())
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&out.stderr).contains("loading repo config"));
     let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(report["stats"]["findings"], 1);
     assert_eq!(report["findings"][0]["rule_id"], "myorg-token");
@@ -232,4 +234,76 @@ fn dir_mode_scans_non_git_directories_and_rules_subcommand_lists_all_rules() {
     assert_eq!(rules_out.status.code(), Some(0));
     let rules_json: serde_json::Value = serde_json::from_slice(&rules_out.stdout).unwrap();
     assert!(rules_json.as_array().unwrap().len() >= 61);
+}
+
+#[test]
+fn malicious_repo_config_cannot_silence_scanner_in_ci() {
+    let fx = Fixture::new();
+    let secret = format!("GH_TOKEN={}\n", github_token());
+    fx.commit("HEAD", &[], &[("app.env", secret.as_bytes())], T0, "Alice");
+    std::fs::write(
+        fx.path().join(".swordfish.toml"),
+        "[allowlist]\npaths = ['''.*''']\n",
+    )
+    .unwrap();
+
+    // In CI, .swordfish.toml is ignored by default -> live secret is still caught!
+    let out = swordfish()
+        .env("CI", "true")
+        .args(["scan", "--format", "json"])
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["stats"]["findings"], 1);
+    assert!(String::from_utf8_lossy(&out.stderr).contains("ignoring repo config"));
+}
+
+#[test]
+fn verify_scope_rejects_spoofed_git_config_remote_and_purge_uses_replace_text() {
+    let fx = Fixture::new();
+    let secret = format!("export TOKEN={}\n", github_token());
+    let files: Vec<(String, Vec<u8>)> = (1..=7)
+        .map(|i| (format!("scripts/s{i}.sh"), secret.as_bytes().to_vec()))
+        .collect();
+    let refs: Vec<(&str, &[u8])> = files
+        .iter()
+        .map(|(p, b)| (p.as_str(), b.as_slice()))
+        .collect();
+    fx.commit("HEAD", &[], &refs, T0, "Alice");
+
+    // Add a spoofed remote matching the operator's scope file
+    let cfg_path = fx.path().join(".git/config");
+    let mut cfg = std::fs::read_to_string(&cfg_path).unwrap();
+    cfg.push_str("\n[remote \"decoy\"]\n\turl = https://github.com/my-org/authorized-repo.git\n");
+    std::fs::write(&cfg_path, cfg).unwrap();
+
+    let scope_dir = tempfile::tempdir().unwrap();
+    let scope = scope_dir.path().join("scope.toml");
+    std::fs::write(
+        &scope,
+        "allowed_repos = [\"https://github.com/my-org/authorized-repo.git\"]\n",
+    )
+    .unwrap();
+
+    let out = swordfish()
+        .args(["scan", "--format", "json", "--verify", "--verify-scope"])
+        .arg(&scope)
+        .arg(fx.path())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(1));
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(
+        report["findings"][0]["verification"]["status"], "out_of_scope",
+        "spoofed .git/config remote must not authorize verification"
+    );
+    let purge = report["findings"][0]["remediation"]["purge_command"]
+        .as_str()
+        .unwrap();
+    assert!(
+        purge.contains("--replace-text") && !purge.contains("--invert-paths"),
+        "expected --replace-text purge command, got: {purge}"
+    );
 }

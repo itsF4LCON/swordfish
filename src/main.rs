@@ -133,6 +133,10 @@ struct ScanArgs {
     #[arg(long)]
     no_config: bool,
 
+    /// Explicitly trust `.swordfish.toml` inside the scanned repository (required in CI)
+    #[arg(long)]
+    trust_repo_config: bool,
+
     #[command(flatten)]
     common: CommonArgs,
 }
@@ -240,12 +244,25 @@ fn load_rules(common: &CommonArgs, repo_cfg: Option<&RepoConfig>) -> anyhow::Res
 
 fn run_scan(args: ScanArgs) -> anyhow::Result<u8> {
     let scope_path = require_scope_path(args.common.verify, args.common.verify_scope.as_deref())?;
+    let in_ci = std::env::var_os("CI").is_some();
     let repo_cfg = if args.no_config {
         None
+    } else if let Some(cfg_path) = discover_repo_config(&args.path) {
+        if in_ci && !args.trust_repo_config {
+            eprintln!(
+                "swordfish: warning: ignoring repo config {} in CI (pass --trust-repo-config to opt in)",
+                cfg_path.display()
+            );
+            None
+        } else {
+            eprintln!(
+                "swordfish: warning: loading repo config {} (pass --no-config to ignore)",
+                cfg_path.display()
+            );
+            Some(RepoConfig::load(&cfg_path)?)
+        }
     } else {
-        discover_repo_config(&args.path)
-            .map(|p| RepoConfig::load(&p))
-            .transpose()?
+        None
     };
 
     let baseline_path = args.common.baseline.clone().or_else(|| {
@@ -289,6 +306,15 @@ fn run_scan(args: ScanArgs) -> anyhow::Result<u8> {
     } else {
         scan(opts)?
     };
+    if let Some(cfg) = &repo_cfg {
+        if !cfg.rules.global.is_empty() && result.stats.skipped_allowlisted > 0 {
+            result.warnings.push(format!(
+                "repo config {} allowlists suppressed {} blob(s)",
+                cfg.path.display(),
+                result.stats.skipped_allowlisted
+            ));
+        }
+    }
     apply_baseline(&mut result, baseline.as_ref());
     maybe_verify(&mut result, scope_path)?;
     emit_output(&result, &args.common, now)
@@ -366,8 +392,10 @@ fn maybe_verify(
     let Some(scope) = scope_path else {
         return Ok(());
     };
-    let mut candidates = vec![result.repository.display().to_string()];
-    candidates.extend(result.remote_urls.iter().cloned());
+    // Fail-closed: only trust the canonical local path or the operator-supplied
+    // `github:OWNER/REPO` / `gitlab:GROUP/PROJECT` target. Never trust remote URLs
+    // read from the scanned repo's `.git/config`.
+    let candidates = vec![result.repository.display().to_string()];
     let authorized = verify_findings(
         &mut result.findings,
         &result.rules,

@@ -274,15 +274,8 @@ fn build_purge_command(status: Status, locations: &[Location]) -> Option<String>
             "git reflog expire --expire=now --all && git gc --prune=now --aggressive".to_string(),
         );
     }
-    let flags: Vec<String> = paths
-        .iter()
-        .take(5)
-        .map(|p| format!("--path {}", shell_quote(p)))
-        .collect();
-    Some(format!(
-        "git filter-repo --invert-paths {}",
-        flags.join(" ")
-    ))
+    let flags_removed = "printf '%s==>***REMOVED***\\n' '<SECRET_VALUE>' > expressions.txt && git filter-repo --replace-text expressions.txt && rm expressions.txt";
+    Some(flags_removed.to_string())
 }
 
 fn shell_quote(s: &str) -> String {
@@ -326,7 +319,7 @@ mod tests {
         assert!(rem.blast_radius.contains("1 fork ref"));
         assert_eq!(
             rem.purge_command.as_deref(),
-            Some("git filter-repo --invert-paths --path .env")
+            Some("printf '%s==>***REMOVED***\\n' '<SECRET_VALUE>' > expressions.txt && git filter-repo --replace-text expressions.txt && rm expressions.txt")
         );
     }
 }

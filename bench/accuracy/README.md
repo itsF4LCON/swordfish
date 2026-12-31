@@ -19,6 +19,34 @@ merge diffs).
 
 ## Summary
 
+### Current (`swordfish v1.5.1`, author-built synthetic corpus)
+
+Measured with `swordfish 1.5.1` (default 61 rules) across the same six synthetic
+seeds (`238` planted secrets, `57` decoys per seed). Note that this is an
+author-built **synthetic** corpus (see [Limits](#limits) below):
+
+| seed | in-scope recall (n=176) | reachable text-blob recall (n=226) | third-party providers (n=50) | unreachable / reflog (n=4) | precision | F1 | decoys (n=57) | exact timeline |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| `20261009` | 98.9% | 99.1% (224/226) | 100.0% | 100.0% | 100.0% (228/228) | 0.994 | 0 | 224/224 (100%) |
+| `1` | 100.0% | 100.0% (226/226) | 100.0% | 100.0% | 100.0% (230/230) | 1.000 | 0 | 226/226 (100%) |
+| `2` | 97.2% | 97.8% (221/226) | 100.0% | 100.0% | 100.0% (225/225) | 0.986 | 0 | 221/221 (100%) |
+| `3` | 98.3% | 98.7% (223/226) | 100.0% | 100.0% | 100.0% (227/227) | 0.991 | 0 | 223/223 (100%) |
+| `4` | 99.4% | 99.6% (225/226) | 100.0% | 100.0% | 100.0% (229/229) | 0.997 | 0 | 225/225 (100%) |
+| `5` | 97.7% | 98.2% (222/226) | 100.0% | 100.0% | 100.0% (226/226) | 0.989 | 0 | 222/222 (100%) |
+
+### External & real-world repositories (`swordfish v1.5.0+`)
+
+| External repo / suite | Commits | Unique blobs | Scan time | Result |
+|---|---:|---:|---:|---|
+| `trufflesecurity/test_keys` | 7 | 6 | 25 ms | 5/5 keys caught (AWS + private key, live vs removed), 0 FPs |
+| `Plazmaz/leaky-repo` | 26 | 129 | 30 ms | 16 findings (private keys, Slack, Mailchimp, generic) |
+| 8 Samsung CredData repos (`sarama`, `PyGithub`, `mailgun-ruby`, `awesome-compose`, `fabric`, `otplib`, `javalin`, `har-to-postman`) | 17,379 | 58,115 | 1.65 s | 24 provider hits (private keys, AWS, GitHub, JWT, Google) + generic |
+| `rust-lang/cargo` (Rust) | 25,106 | 62,356 | 1.66 s | 23 provider fixtures (private keys, AWS), 0.09% generic rate |
+| `cli/cli` (Go) | 14,080 | 31,499 | 651 ms | 15 private-key fixtures, 0 commit-message FPs |
+| `BurntSushi/ripgrep`, `pallets/flask`, `expressjs/express` | 14,498 | 26,776 | 683 ms | 0 provider FPs, 6 generic hits total (0.02% per-blob rate) |
+
+### Historical baseline (`swordfish 0.1.0` vs `gitleaks 8.30.1`)
+
 Measured with swordfish 0.1.0 and gitleaks 8.30.1 (default rules) on six
 seeds. Each cell is swordfish / gitleaks. gitleaks runs twice: with its
 default `--log-opts=--all`, and with `--log-opts="--all -m"` so that git also

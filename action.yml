@@ -21,6 +21,10 @@ inputs:
     description: "Only scan commits reachable from refs (skip reflog and dangling objects)"
     required: false
     default: "false"
+  trust-repo-config:
+    description: "Allow loading .swordfish.toml from the scanned repository (disabled by default for security)"
+    required: false
+    default: "false"
   fail-on-findings:
     description: "Fail the workflow step when new secrets are detected"
     required: false
@@ -44,23 +48,54 @@ runs:
     - name: Install swordfish
       id: install
       shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
       run: |
         set -euo pipefail
         BIN_DIR="${RUNNER_TEMP}/swordfish-bin"
         mkdir -p "${BIN_DIR}"
-        if [[ "${{ inputs.version }}" == "source" ]]; then
+        if [[ "${INPUT_VERSION}" == "source" ]]; then
           cargo build --release --manifest-path "${GITHUB_ACTION_PATH}/Cargo.toml" --locked
           cp "${GITHUB_ACTION_PATH}/target/release/swordfish" "${BIN_DIR}/swordfish"
         else
-          TAG="${{ inputs.version }}"
+          TAG="${INPUT_VERSION}"
           case "$(uname -s)-$(uname -m)" in
             Linux-x86_64)   TARGET="x86_64-unknown-linux-gnu" ;;
             Darwin-arm64)   TARGET="aarch64-apple-darwin" ;;
             Darwin-x86_64)  TARGET="x86_64-apple-darwin" ;;
             *) echo "::error::Unsupported runner platform $(uname -s)-$(uname -m)"; exit 2 ;;
           esac
-          URL="https://github.com/itsF4LCON/swordfish/releases/download/${TAG}/swordfish-${TAG}-${TARGET}.tar.gz"
-          curl -fsSL "${URL}" | tar -xz -C "${BIN_DIR}"
+          DL_DIR="${RUNNER_TEMP}/swordfish-dl"
+          mkdir -p "${DL_DIR}"
+          BASE_URL="https://github.com/itsF4LCON/swordfish/releases/download/${TAG}"
+          ARCHIVE="swordfish-${TAG}-${TARGET}.tar.gz"
+          curl -fsSL "${BASE_URL}/${ARCHIVE}" -o "${DL_DIR}/${ARCHIVE}"
+          curl -fsSL "${BASE_URL}/SHA256SUMS.txt" -o "${DL_DIR}/SHA256SUMS.txt"
+
+          # Verify SHA-256 checksum (fail-closed)
+          (
+            cd "${DL_DIR}"
+            grep " ${ARCHIVE}$" SHA256SUMS.txt > expected.sha256
+            if command -v sha256sum >/dev/null 2>&1; then
+              sha256sum -c expected.sha256
+            else
+              shasum -a 256 -c expected.sha256
+            fi
+          )
+
+          # Verify Cosign OIDC signature when cosign is available on the runner
+          if command -v cosign >/dev/null 2>&1; then
+            curl -fsSL "${BASE_URL}/SHA256SUMS.txt.sig" -o "${DL_DIR}/SHA256SUMS.txt.sig"
+            curl -fsSL "${BASE_URL}/SHA256SUMS.txt.pem" -o "${DL_DIR}/SHA256SUMS.txt.pem"
+            cosign verify-blob \
+              --certificate "${DL_DIR}/SHA256SUMS.txt.pem" \
+              --signature "${DL_DIR}/SHA256SUMS.txt.sig" \
+              --certificate-identity-regexp '^https://github\.com/itsF4LCON/swordfish/\.github/workflows/release\.yml@refs/tags/' \
+              --certificate-oidc-issuer 'https://token.actions.githubusercontent.com' \
+              "${DL_DIR}/SHA256SUMS.txt"
+          fi
+
+          tar -xzf "${DL_DIR}/${ARCHIVE}" -C "${BIN_DIR}"
         fi
         chmod +x "${BIN_DIR}/swordfish"
         echo "${BIN_DIR}" >> "${GITHUB_PATH}"
@@ -77,6 +112,13 @@ runs:
     - name: Scan history and diff against previous run
       id: scan
       shell: bash
+      env:
+        INPUT_PATH: ${{ inputs.path }}
+        INPUT_RULES: ${{ inputs.rules }}
+        INPUT_MAX_BLOB_SIZE: ${{ inputs.max-blob-size }}
+        INPUT_REFS_ONLY: ${{ inputs.refs-only }}
+        INPUT_TRUST_REPO_CONFIG: ${{ inputs.trust-repo-config }}
+        INPUT_FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
       run: |
         set -euo pipefail
         PREV_DIR="${RUNNER_TEMP}/swordfish-prev"
@@ -84,12 +126,17 @@ runs:
         PREV_JSON="${PREV_DIR}/report.json"
         CURR_JSON="${RUNNER_TEMP}/swordfish-current.json"
 
-        ARGS=(scan "${{ inputs.path }}" --format json --max-blob-size "${{ inputs.max-blob-size }}")
-        if [[ -n "${{ inputs.rules }}" ]]; then
-          ARGS+=(--rules "${{ inputs.rules }}")
+        ARGS=(scan "${INPUT_PATH}" --format json --max-blob-size "${INPUT_MAX_BLOB_SIZE}")
+        if [[ -n "${INPUT_RULES}" ]]; then
+          ARGS+=(--rules "${INPUT_RULES}")
         fi
-        if [[ "${{ inputs.refs-only }}" == "true" ]]; then
+        if [[ "${INPUT_REFS_ONLY}" == "true" ]]; then
           ARGS+=(--refs-only)
+        fi
+        if [[ "${INPUT_TRUST_REPO_CONFIG}" == "true" ]]; then
+          ARGS+=(--trust-repo-config)
+        else
+          ARGS+=(--no-config)
         fi
 
         set +e
@@ -125,6 +172,6 @@ runs:
 
         cp "${CURR_JSON}" "${PREV_JSON}"
 
-        if [[ "${{ inputs.fail-on-findings }}" == "true" && "${DIFF_EXIT}" -eq 1 ]]; then
+        if [[ "${INPUT_FAIL_ON_FINDINGS}" == "true" && "${DIFF_EXIT}" -eq 1 ]]; then
           exit 1
         fi
