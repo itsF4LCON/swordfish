@@ -1,13 +1,22 @@
 [package]
 name = "swordfish-git"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 rust-version = "1.88"
 description = "Hunts secrets in git history and tells the story of each leak: when it appeared, when it was removed, and who can still reach it."
 license = "MIT OR Apache-2.0"
 readme = "README.md"
+repository = "https://github.com/itsF4LCON/swordfish"
 keywords = ["git", "secrets", "security", "gitleaks", "audit"]
 categories = ["command-line-utilities", "development-tools"]
+
+[package.metadata.binstall]
+pkg-url = "{ repo }/releases/download/v{ version }/swordfish-v{ version }-{ target }.{ archive-format }"
+bin-dir = "swordfish{ binary-ext }"
+pkg-fmt = "tgz"
+
+[package.metadata.binstall.overrides.x86_64-pc-windows-msvc]
+pkg-fmt = "zip"
 
 [[bin]]
 name = "swordfish"

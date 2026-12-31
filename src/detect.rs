@@ -69,6 +69,13 @@ impl Detector {
         if is_binary(data) {
             return BlobScan::Binary;
         }
+        let mut hits = self.scan_raw(data);
+        self.scan_aws_proximity(data, &mut hits);
+        self.scan_k8s_base64(data, &mut hits);
+        BlobScan::Hits(hits)
+    }
+
+    fn scan_raw(&self, data: &[u8]) -> Vec<RawHit> {
         let n_rules = self.rules.rules.len();
         let mut candidate = vec![false; n_rules];
         for &idx in &self.unconditional {
@@ -136,8 +143,183 @@ impl Detector {
                 taken.push(span);
             }
         }
-        BlobScan::Hits(hits)
+        hits
     }
+
+    /// Pair an already-detected AWS access key ID with a high-entropy 40-char AWS secret
+    /// key appearing within ±10 lines, even without an explicit `aws_secret_access_key` label.
+    fn scan_aws_proximity(&self, data: &[u8], hits: &mut Vec<RawHit>) {
+        let Some(akid_rule) = self
+            .rules
+            .rules
+            .iter()
+            .position(|r| r.id == "aws-access-key-id")
+        else {
+            return;
+        };
+        let Some(secret_rule) = self
+            .rules
+            .rules
+            .iter()
+            .position(|r| r.id == "aws-secret-access-key")
+        else {
+            return;
+        };
+        let akid_lines: Vec<u32> = hits
+            .iter()
+            .filter(|h| h.rule == akid_rule)
+            .map(|h| h.line)
+            .collect();
+        if akid_lines.is_empty() {
+            return;
+        }
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        for (i, line) in text.lines().enumerate() {
+            let ln = (i + 1) as u32;
+            if !akid_lines.iter().any(|&a| a.abs_diff(ln) <= 10) {
+                continue;
+            }
+            for token in line
+                .split(|c: char| !matches!(c, 'A'..='Z' | 'a'..='z' | '0'..='9' | '/' | '+' | '='))
+            {
+                if token.len() != 40 {
+                    continue;
+                }
+                let bytes = token.as_bytes();
+                if shannon(bytes) <= 4.2 {
+                    continue;
+                }
+                let has_upper = bytes.iter().any(u8::is_ascii_uppercase);
+                let has_lower = bytes.iter().any(u8::is_ascii_lowercase);
+                let has_digit = bytes.iter().any(u8::is_ascii_digit);
+                if !(has_upper && has_lower && has_digit) {
+                    continue;
+                }
+                if hits.iter().any(|h| h.secret == bytes) {
+                    continue;
+                }
+                let allowlisted = self.rules.rules[secret_rule]
+                    .allowlists
+                    .iter()
+                    .chain(&self.rules.global)
+                    .any(|a| a.allows_content(bytes, bytes, line.as_bytes()));
+                if !allowlisted {
+                    hits.push(RawHit {
+                        rule: secret_rule,
+                        secret: bytes.to_vec(),
+                        line: ln,
+                    });
+                }
+            }
+        }
+    }
+
+    /// Decode base64-encoded values inside Kubernetes `kind: Secret` YAML/JSON `data:` blocks
+    /// and scan the decoded plaintext through the full detector pipeline.
+    fn scan_k8s_base64(&self, data: &[u8], hits: &mut Vec<RawHit>) {
+        let Ok(text) = std::str::from_utf8(data) else {
+            return;
+        };
+        if !(text.contains("Secret") && text.contains("kind") && text.contains("data")) {
+            return;
+        }
+        let is_k8s_secret = text.lines().any(|l| {
+            let t = l.trim();
+            t == "kind: Secret"
+                || t == "kind: \"Secret\""
+                || t == "kind: 'Secret'"
+                || t.starts_with("\"kind\": \"Secret\"")
+                || t.starts_with("\"kind\":\"Secret\"")
+        });
+        if !is_k8s_secret {
+            return;
+        }
+
+        let mut in_data = false;
+        let mut data_indent: usize = 0;
+        for (i, line) in text.lines().enumerate() {
+            let ln = (i + 1) as u32;
+            let trimmed = line.trim();
+            let indent = line.len() - line.trim_start().len();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                continue;
+            }
+            if trimmed == "data:" || trimmed.starts_with("\"data\":") {
+                in_data = true;
+                data_indent = indent;
+                continue;
+            }
+            if in_data {
+                if trimmed == "}" || (indent <= data_indent && !trimmed.starts_with('"')) {
+                    in_data = false;
+                    continue;
+                }
+                let Some((k, v)) = trimmed.split_once(':') else {
+                    continue;
+                };
+                let key = k.trim().trim_matches(|c| c == '"' || c == '\'');
+                let val = v
+                    .trim()
+                    .trim_end_matches(',')
+                    .trim_matches(|c| c == '"' || c == '\'');
+                if val.len() < 12 || val.len() > 8192 {
+                    continue;
+                }
+                let Some(decoded) = decode_base64(val.as_bytes()) else {
+                    continue;
+                };
+                if is_binary(&decoded) {
+                    continue;
+                }
+                let Ok(decoded_str) = std::str::from_utf8(&decoded) else {
+                    continue;
+                };
+                let synthetic = format!("{key}={decoded_str}\n");
+                for mut h in self.scan_raw(synthetic.as_bytes()) {
+                    h.line = ln;
+                    if !hits.iter().any(|existing| existing.secret == h.secret) {
+                        hits.push(h);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
+    let mut vals = Vec::with_capacity(input.len());
+    for &b in input {
+        match b {
+            b'A'..=b'Z' => vals.push(b - b'A'),
+            b'a'..=b'z' => vals.push(b - b'a' + 26),
+            b'0'..=b'9' => vals.push(b - b'0' + 52),
+            b'+' | b'-' => vals.push(62),
+            b'/' | b'_' => vals.push(63),
+            b'=' => break,
+            b' ' | b'\t' | b'\r' | b'\n' => continue,
+            _ => return None,
+        }
+    }
+    if vals.len() < 2 || vals.len() % 4 == 1 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(vals.len() * 3 / 4);
+    for chunk in vals.chunks(4) {
+        let a = chunk[0] as u32;
+        let b = chunk[1] as u32;
+        out.push(((a << 2) | (b >> 4)) as u8);
+        if chunk.len() > 2 {
+            let c = chunk[2] as u32;
+            out.push((((b & 0x0f) << 4) | (c >> 2)) as u8);
+            if chunk.len() > 3 {
+                let d = chunk[3] as u32;
+                out.push((((c & 0x03) << 6) | d) as u8);
+            }
+        }
+    }
+    Some(out)
 }
 
 pub fn is_binary(data: &[u8]) -> bool {
@@ -366,7 +548,10 @@ mod tests {
             ),
             (
                 "linear-api-key",
-                format!("lin_api_{}", "Ab12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90"),
+                format!(
+                    "lin_api_{}{}",
+                    "Ab12Cd34Ef56Gh78Ij90", "Kl12Mn34Op56Qr78St90"
+                ),
             ),
             (
                 "supabase-secret-key",
@@ -430,6 +615,38 @@ mod tests {
         assert!(
             xml_hits.iter().any(|(r, _, _)| r == "xml-config-secret"),
             "expected xml-config-secret, got {xml_hits:?}"
+        );
+    }
+
+    #[test]
+    fn decodes_kubernetes_secret_base64_and_pairs_aws_proximity() {
+        let d = Detector::new(RuleSet::builtin());
+        let b64_gh = format!(
+            "{}{}",
+            "Z2hwX1hrOW1QMnFSN3NUNHZXOHla", "MWJDM2RGNmdIMGpLNW5MMnBRNA=="
+        );
+        let k8s = format!(
+            "apiVersion: v1\nkind: Secret\nmetadata:\n  name: app-creds\ntype: Opaque\ndata:\n  GITHUB_TOKEN: {b64_gh}\n"
+        );
+        let found = hits(&d, &k8s);
+        assert!(
+            found
+                .iter()
+                .any(|(r, _, ln)| r == "github-token" && *ln == 7),
+            "expected decoded K8s github-token on line 7, got {found:?}"
+        );
+
+        let fake_secret = format!("{}{}", "9aB3cD5eF7gH9iJ1kL3m", "N5oP7qR9sT1uV3wX5yZ7");
+        let pair = format!(
+            "id: {}\nregion: us-east-1\nval: \"{fake_secret}\"\n",
+            aws_key()
+        );
+        let found = hits(&d, &pair);
+        assert!(
+            found
+                .iter()
+                .any(|(r, _, ln)| r == "aws-secret-access-key" && *ln == 3),
+            "expected paired aws-secret-access-key on line 3, got {found:?}"
         );
     }
 }

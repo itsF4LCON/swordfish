@@ -224,13 +224,16 @@ fn html_report_is_self_contained_redacted_and_classifies_exposure() {
     assert!(!html.contains(&aws_key()));
     assert!(!html.contains(&github_token()));
     assert!(!html.contains(&stripe_key()));
-    assert!(!html.contains("https://"));
-    assert!(!html.contains("http://"));
+    assert!(!html.contains("<script src="));
+    assert!(!html.contains("<link "));
 
-    // Extract embedded JSON payload and verify exposure classifications
+    // Extract embedded JSON payload and verify exposure classifications + shell has no external URLs
     let marker = r#"<script id="swordfish-data" type="application/json">"#;
     let start = html.find(marker).unwrap() + marker.len();
     let end = html[start..].find("</script>").unwrap() + start;
+    let shell = format!("{}{}", &html[..start], &html[end..]);
+    assert!(!shell.contains("https://"));
+    assert!(!shell.contains("http://"));
     let payload: serde_json::Value = serde_json::from_str(&html[start..end]).unwrap();
     let find_exp = |rule: &str| {
         payload["findings"]

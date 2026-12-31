@@ -57,6 +57,7 @@ pub struct FindingJson {
     pub locations: Vec<LocationJson>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub verification: Option<crate::verify::Verification>,
+    pub remediation: crate::remediate::RemediationJson,
 }
 
 #[derive(Debug, Serialize)]
@@ -156,6 +157,14 @@ impl Report {
                         })
                         .collect(),
                     verification: f.verification.clone(),
+                    remediation: crate::remediate::build_remediation(
+                        &rule.id,
+                        f.status,
+                        f.reachable_via,
+                        &f.refs,
+                        &f.reflogs,
+                        &f.locations,
+                    ),
                 }
             })
             .collect::<Vec<_>>();
@@ -446,6 +455,15 @@ pub fn render_pretty(report: &Report, history_start: Option<i64>, now: i64, colo
                 _ => st.dim(&format!("{:?} ({})", v.status, v.detail)),
             };
             let _ = writeln!(out, "  {}  {vtext}", label("verified"));
+        }
+        let _ = writeln!(
+            out,
+            "  {}  {}",
+            label("blast"),
+            st.dim(&f.remediation.blast_radius)
+        );
+        if let Some(url) = f.remediation.revoke_url {
+            let _ = writeln!(out, "  {}  {}", label("revoke"), st.cyan(url));
         }
         out.push('\n');
     }

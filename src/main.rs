@@ -10,6 +10,10 @@ use swordfish_git::github::{
     scan_github, token_from_env, GithubScanOptions, DEFAULT_API_BASE, DEFAULT_GIT_BASE,
     DEFAULT_MAX_FORKS,
 };
+use swordfish_git::gitlab::{
+    scan_gitlab, token_from_env as gitlab_token_from_env, GitlabScanOptions,
+    DEFAULT_GITLAB_API_BASE, DEFAULT_GITLAB_GIT_BASE,
+};
 use swordfish_git::html::render_html;
 use swordfish_git::redact::fingerprint;
 use swordfish_git::report::{render_pretty, Report};
@@ -40,6 +44,8 @@ enum Command {
     Scan(ScanArgs),
     /// Scan a GitHub repository including PR refs and fork networks (opt-in network)
     Github(GithubArgs),
+    /// Scan a GitLab project including MR refs and fork networks (opt-in network)
+    Gitlab(GitlabArgs),
     /// Diff two JSON scan reports (used in CI to warn on removed-but-in-history keys)
     Diff(DiffArgs),
 }
@@ -134,6 +140,35 @@ struct GithubArgs {
     common: CommonArgs,
 }
 
+#[derive(clap::Args)]
+struct GitlabArgs {
+    /// Project in GROUP/PROJECT (or GROUP/SUBGROUP/PROJECT) format
+    project: String,
+
+    /// Skip fork network enumeration via the GitLab API
+    #[arg(long)]
+    no_forks: bool,
+
+    /// Maximum number of forks to fetch
+    #[arg(long, value_name = "N", default_value_t = DEFAULT_MAX_FORKS)]
+    max_forks: usize,
+
+    /// Save and resume progress across rate limits or interruptions
+    #[arg(long, value_name = "FILE")]
+    state: Option<PathBuf>,
+
+    /// Override the GitLab API base URL (e.g. for self-hosted GitLab)
+    #[arg(long, value_name = "URL", default_value = DEFAULT_GITLAB_API_BASE)]
+    api_base: String,
+
+    /// Override the Git clone base URL
+    #[arg(long, value_name = "URL", default_value = DEFAULT_GITLAB_GIT_BASE)]
+    git_base: String,
+
+    #[command(flatten)]
+    common: CommonArgs,
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     Pretty,
@@ -147,6 +182,7 @@ fn main() -> ExitCode {
     let res = match cli.command {
         Command::Scan(args) => run_scan(args),
         Command::Github(args) => run_github(args),
+        Command::Gitlab(args) => run_gitlab(args),
         Command::Diff(args) => run_diff(args),
     };
     match res {
@@ -220,6 +256,34 @@ fn run_github(args: GithubArgs) -> anyhow::Result<u8> {
         api_base: args.api_base,
         git_base: args.git_base,
         token: token_from_env(),
+    })?;
+    apply_baseline(&mut result, baseline.as_ref());
+    maybe_verify(&mut result, scope_path)?;
+    emit_output(&result, &args.common, now)
+}
+
+fn run_gitlab(args: GitlabArgs) -> anyhow::Result<u8> {
+    let scope_path = require_scope_path(args.common.verify, args.common.verify_scope.as_deref())?;
+    let baseline = args
+        .common
+        .baseline
+        .as_deref()
+        .map(load_baseline)
+        .transpose()?;
+    let rules = load_rules(&args.common)?;
+    let now = now_unix();
+    let mut result = scan_gitlab(GitlabScanOptions {
+        project: args.project,
+        rules,
+        max_blob_size: args.common.max_blob_size,
+        now,
+        refs_only: args.common.refs_only,
+        include_forks: !args.no_forks,
+        max_forks: args.max_forks,
+        state_file: args.state,
+        api_base: args.api_base,
+        git_base: args.git_base,
+        token: gitlab_token_from_env(),
     })?;
     apply_baseline(&mut result, baseline.as_ref());
     maybe_verify(&mut result, scope_path)?;

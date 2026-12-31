@@ -25,13 +25,15 @@ for fail-closed live-secret verification).
 ## Install
 
 Download a signed prebuilt binary for Linux, macOS, or Windows from
-[GitHub Releases](https://github.com/itsF4LCON/swordfish/releases), or install
-from source:
+[GitHub Releases](https://github.com/itsF4LCON/swordfish/releases), install via
+`cargo-binstall`, Docker, or build from source:
 
 ```sh
+cargo binstall swordfish-git
+# or from source
 cargo install --git https://github.com/itsF4LCON/swordfish swordfish-git
-# or from a checkout
-cargo install --path .
+# or as a pre-commit hook (.pre-commit-hooks.yaml included)
+# repos: [{ repo: https://github.com/itsF4LCON/swordfish, rev: v1.2.0, hooks: [{ id: swordfish-staged }] }]
 ```
 
 The crate is `swordfish-git` (the `swordfish` name on crates.io is taken), and
@@ -42,6 +44,7 @@ the binary is `swordfish`.
 ```sh
 swordfish scan [PATH] [--format pretty|json|html|sarif] [--rules FILE] [--max-blob-size N] [--show-secrets] [--refs-only] [--staged] [--baseline FILE] [--verify --verify-scope FILE]
 swordfish github OWNER/REPO [--format pretty|json|html|sarif] [--no-forks] [--max-forks N] [--state FILE] [--baseline FILE]
+swordfish gitlab GROUP/PROJECT [--format pretty|json|html|sarif] [--no-forks] [--max-forks N] [--state FILE] [--baseline FILE]
 swordfish diff BEFORE.json AFTER.json [--format pretty|json|github-actions]
 ```
 
@@ -113,8 +116,18 @@ allowed_repos = [
 
 Live verification is strictly **fail-closed**: a missing, unreadable, or
 unparsable scope file, or a repository not listed in `allowed_repos`, performs
-zero network calls. Supports read-only checks for GitHub, Stripe, Slack, OpenAI,
-Anthropic, GitLab, Hugging Face, SendGrid, Linear, and npm.
+zero network calls. Supports read-only checks (including GitHub `X-OAuth-Scopes`
+& user inspection and GitLab user inspection) across **16 providers**: GitHub,
+Stripe, Slack, OpenAI, Anthropic, GitLab, Hugging Face, SendGrid, Linear, npm,
+DigitalOcean, Groq, Sentry, Doppler, and Cloudflare.
+
+### Actionable remediation & blast radius
+
+Every finding includes a read-only `remediation` block in JSON, pretty terminal,
+and HTML reports:
+- **Blast-radius summary** counting tags, remote branches, PR/MR refs, forks, and reflogs
+- **Direct provider revocation URL** (45+ rules mapped)
+- **Copy-pasteable purge command** (`git filter-repo` or `git reset HEAD`)
 
 Exit codes: **0** no findings, **1** findings, **2** error. Drop it straight
 into CI.
@@ -191,15 +204,17 @@ The full schema and the exact timeline definitions are in
 
 ## Built-in rules
 
-31 built-in rules covering AWS access key IDs and secret keys, GitHub classic
-and fine-grained tokens, Slack tokens and webhooks, Stripe secret keys, Google
-API keys, OpenAI, Anthropic, GitLab, SendGrid, Twilio, npm, PyPI, Shopify,
-DigitalOcean, Databricks, Hugging Face, Linear, Supabase, Postman, HashiCorp
-Vault, Discord webhooks, `age` secret keys, crates.io tokens, database URLs
-with embedded passwords, XML/appSettings secret attributes, private key blocks,
-JWTs, and a generic high-entropy assignment rule. Published example values such
-as `AKIAIOSFODNN7EXAMPLE` are allowlisted. See [docs/RULES.md](docs/RULES.md)
-for the frozen `rules` v1 spec.
+**61 built-in rules** plus **Kubernetes `kind: Secret` base64 decoding** and
+**same-file AWS proximity pairing**, covering AWS, GCP, Azure, GitHub, GitLab,
+Slack, Discord, Telegram, Stripe, Square, Google, OpenAI, Anthropic, Groq,
+Perplexity, Replicate, xAI, Hugging Face, SendGrid, Mailgun, Mailchimp, Twilio,
+npm, PyPI, crates.io, RubyGems, NuGet, Docker Hub, Shopify, DigitalOcean,
+Databricks, Cloudflare, Vercel, Resend, PlanetScale, Neon, Doppler, 1Password,
+Fly.io, Render, Terraform Cloud, Pulumi, Sentry, Grafana, Tailscale, Linear,
+Supabase, Postman, HashiCorp Vault, Atlassian, Notion, Figma, `age`, database
+URLs, XML/appSettings configs, private keys, JWTs, and generic high-entropy
+assignments. Published example values such as `AKIAIOSFODNN7EXAMPLE` are
+allowlisted. See [docs/RULES.md](docs/RULES.md) for the frozen `rules` v1 spec.
 
 ### Custom rules
 

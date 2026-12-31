@@ -78,15 +78,8 @@ fn verifies_active_revoked_and_unsupported_under_authorized_scope() {
 
     let endpoints = VerifyEndpoints {
         github_api: base.clone(),
-        stripe_api: base.clone(),
-        slack_api: base.clone(),
-        openai_api: base.clone(),
-        anthropic_api: base.clone(),
-        gitlab_api: base.clone(),
-        huggingface_api: base.clone(),
-        sendgrid_api: base.clone(),
-        linear_api: base.clone(),
-        npm_registry: base,
+        stripe_api: base,
+        ..VerifyEndpoints::default()
     };
 
     let authorized = verify_findings(
@@ -98,6 +91,17 @@ fn verifies_active_revoked_and_unsupported_under_authorized_scope() {
     )
     .unwrap();
     assert!(authorized);
+
+    let gh = result
+        .findings
+        .iter()
+        .find(|f| result.rules.rules[f.rule].id == "github-token")
+        .unwrap()
+        .verification
+        .as_ref()
+        .unwrap();
+    assert_eq!(gh.status, VerificationStatus::Active);
+    assert!(gh.detail.contains("user: alice"), "detail: {}", gh.detail);
 
     let status_of = |rule: &str| {
         result

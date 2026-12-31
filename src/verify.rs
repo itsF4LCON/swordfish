@@ -87,6 +87,11 @@ pub struct VerifyEndpoints {
     pub sendgrid_api: String,
     pub linear_api: String,
     pub npm_registry: String,
+    pub digitalocean_api: String,
+    pub groq_api: String,
+    pub sentry_api: String,
+    pub doppler_api: String,
+    pub cloudflare_api: String,
 }
 
 impl Default for VerifyEndpoints {
@@ -102,6 +107,11 @@ impl Default for VerifyEndpoints {
             sendgrid_api: "https://api.sendgrid.com".to_string(),
             linear_api: "https://api.linear.app".to_string(),
             npm_registry: "https://registry.npmjs.org".to_string(),
+            digitalocean_api: "https://api.digitalocean.com".to_string(),
+            groq_api: "https://api.groq.com".to_string(),
+            sentry_api: "https://sentry.io".to_string(),
+            doppler_api: "https://api.doppler.com".to_string(),
+            cloudflare_api: "https://api.cloudflare.com".to_string(),
         }
     }
 }
@@ -153,13 +163,9 @@ fn verify_one(
     endpoints: &VerifyEndpoints,
 ) -> Verification {
     match rule_id {
-        "github-token" | "github-fine-grained-pat" => verify_bearer_get(
-            agent,
-            "GitHub",
-            &format!("{}/user", endpoints.github_api.trim_end_matches('/')),
-            secret,
-            &[("Accept", "application/vnd.github+json")],
-        ),
+        "github-token" | "github-fine-grained-pat" => {
+            verify_github_with_scopes(agent, secret, &endpoints.github_api)
+        }
         "stripe-secret-key" => verify_bearer_get(
             agent,
             "Stripe",
@@ -176,13 +182,7 @@ fn verify_one(
             &[],
         ),
         "anthropic-api-key" => verify_anthropic(agent, secret, &endpoints.anthropic_api),
-        "gitlab-pat" => verify_header_get(
-            agent,
-            "GitLab",
-            &format!("{}/api/v4/user", endpoints.gitlab_api.trim_end_matches('/')),
-            "PRIVATE-TOKEN",
-            secret,
-        ),
+        "gitlab-pat" => verify_gitlab_with_user(agent, secret, &endpoints.gitlab_api),
         "huggingface-token" => verify_bearer_get(
             agent,
             "Hugging Face",
@@ -208,9 +208,163 @@ fn verify_one(
             secret,
             &[],
         ),
+        "digitalocean-token" => verify_bearer_get(
+            agent,
+            "DigitalOcean",
+            &format!(
+                "{}/v2/account",
+                endpoints.digitalocean_api.trim_end_matches('/')
+            ),
+            secret,
+            &[],
+        ),
+        "groq-api-key" => verify_bearer_get(
+            agent,
+            "Groq",
+            &format!(
+                "{}/openai/v1/models",
+                endpoints.groq_api.trim_end_matches('/')
+            ),
+            secret,
+            &[],
+        ),
+        "sentry-auth-token" => verify_bearer_get(
+            agent,
+            "Sentry",
+            &format!("{}/api/0/", endpoints.sentry_api.trim_end_matches('/')),
+            secret,
+            &[],
+        ),
+        "doppler-token" => verify_bearer_get(
+            agent,
+            "Doppler",
+            &format!("{}/v3/me", endpoints.doppler_api.trim_end_matches('/')),
+            secret,
+            &[],
+        ),
+        "cloudflare-api-token" => verify_bearer_get(
+            agent,
+            "Cloudflare",
+            &format!(
+                "{}/client/v4/user/tokens/verify",
+                endpoints.cloudflare_api.trim_end_matches('/')
+            ),
+            secret,
+            &[],
+        ),
         _ => Verification {
             status: VerificationStatus::Unsupported,
             detail: format!("no live verifier for rule `{rule_id}`"),
+        },
+    }
+}
+
+fn verify_github_with_scopes(agent: &ureq::Agent, token: &str, base: &str) -> Verification {
+    let url = format!("{}/user", base.trim_end_matches('/'));
+    let resp = agent
+        .get(&url)
+        .header(
+            "User-Agent",
+            &format!("swordfish/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .header("Accept", "application/vnd.github+json")
+        .header("Authorization", &format!("Bearer {token}"))
+        .call();
+    match resp {
+        Ok(mut r) => match r.status().as_u16() {
+            200 => {
+                let scopes = r
+                    .headers()
+                    .get("x-oauth-scopes")
+                    .and_then(|v| v.to_str().ok())
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_string);
+                let body = r.body_mut().read_to_string().unwrap_or_default();
+                let login = serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| v.get("login").and_then(|l| l.as_str()).map(str::to_string));
+                let mut extra = Vec::new();
+                if let Some(u) = login {
+                    extra.push(format!("user: {u}"));
+                }
+                if let Some(s) = scopes {
+                    extra.push(format!("scopes: {s}"));
+                }
+                let detail = if extra.is_empty() {
+                    "GitHub API accepted credential (HTTP 200)".to_string()
+                } else {
+                    format!("GitHub API accepted credential ({})", extra.join(", "))
+                };
+                Verification {
+                    status: VerificationStatus::Active,
+                    detail,
+                }
+            }
+            401 | 403 => Verification {
+                status: VerificationStatus::Revoked,
+                detail: format!(
+                    "GitHub API rejected credential (HTTP {})",
+                    r.status().as_u16()
+                ),
+            },
+            code => Verification {
+                status: VerificationStatus::Unknown,
+                detail: format!("GitHub API returned HTTP {code}"),
+            },
+        },
+        Err(_) => Verification {
+            status: VerificationStatus::Unknown,
+            detail: "GitHub verification request failed".to_string(),
+        },
+    }
+}
+
+fn verify_gitlab_with_user(agent: &ureq::Agent, token: &str, base: &str) -> Verification {
+    let url = format!("{}/api/v4/user", base.trim_end_matches('/'));
+    let resp = agent
+        .get(&url)
+        .header(
+            "User-Agent",
+            &format!("swordfish/{}", env!("CARGO_PKG_VERSION")),
+        )
+        .header("PRIVATE-TOKEN", token)
+        .call();
+    match resp {
+        Ok(mut r) => match r.status().as_u16() {
+            200 => {
+                let body = r.body_mut().read_to_string().unwrap_or_default();
+                let user = serde_json::from_str::<serde_json::Value>(&body)
+                    .ok()
+                    .and_then(|v| {
+                        v.get("username")
+                            .and_then(|l| l.as_str())
+                            .map(str::to_string)
+                    });
+                let detail = match user {
+                    Some(u) => format!("GitLab API accepted credential (user: {u})"),
+                    None => "GitLab API accepted credential (HTTP 200)".to_string(),
+                };
+                Verification {
+                    status: VerificationStatus::Active,
+                    detail,
+                }
+            }
+            401 | 403 => Verification {
+                status: VerificationStatus::Revoked,
+                detail: format!(
+                    "GitLab API rejected credential (HTTP {})",
+                    r.status().as_u16()
+                ),
+            },
+            code => Verification {
+                status: VerificationStatus::Unknown,
+                detail: format!("GitLab API returned HTTP {code}"),
+            },
+        },
+        Err(_) => Verification {
+            status: VerificationStatus::Unknown,
+            detail: "GitLab verification request failed".to_string(),
         },
     }
 }
@@ -233,24 +387,6 @@ fn verify_bearer_get(
         req = req.header(k, v);
     }
     interpret_status(provider, req.call())
-}
-
-fn verify_header_get(
-    agent: &ureq::Agent,
-    provider: &str,
-    url: &str,
-    header_name: &str,
-    token: &str,
-) -> Verification {
-    let resp = agent
-        .get(url)
-        .header(
-            "User-Agent",
-            &format!("swordfish/{}", env!("CARGO_PKG_VERSION")),
-        )
-        .header(header_name, token)
-        .call();
-    interpret_status(provider, resp)
 }
 
 fn verify_anthropic(agent: &ureq::Agent, key: &str, base: &str) -> Verification {

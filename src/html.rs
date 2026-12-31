@@ -579,6 +579,12 @@ footer {{
     if (f.refs.length) add('refs', f.refs.join(', '));
     if (f.reflogs.length) add('reflogs', f.reflogs.join(', '));
     add('locations', f.locations.map(l => (l.path ? l.path + ':' + l.line : 'orphan blob') + ' (' + l.blob.slice(0, 10) + ')').join(', '));
+    if (f.verification) add('verified', f.verification.status + ' — ' + f.verification.detail);
+    if (f.remediation) {{
+      add('blast radius', f.remediation.blast_radius);
+      if (f.remediation.revoke_url) add('revoke at', f.remediation.revoke_url);
+      if (f.remediation.purge_command) add('purge cmd', f.remediation.purge_command);
+    }}
     return det;
   }}
 
@@ -772,6 +778,13 @@ mod tests {
                     line: 1,
                 }],
                 verification: None,
+                remediation: crate::remediate::RemediationJson {
+                    revoke_url: Some(
+                        "https://console.aws.amazon.com/iam/home#/security_credentials",
+                    ),
+                    blast_radius: "Reachable from 1 local branch".to_string(),
+                    purge_command: None,
+                },
             })
             .collect();
         let report = Report {

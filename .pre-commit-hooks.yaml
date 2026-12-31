@@ -1,0 +1,7 @@
+- id: swordfish-staged
+  name: swordfish (staged secrets)
+  description: Fast pre-commit secret scan over staged git blobs
+  entry: swordfish scan --staged
+  language: system
+  pass_filenames: false
+  stages: [pre-commit]

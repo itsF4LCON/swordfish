@@ -280,6 +280,13 @@ mod tests {
                     line: 3,
                 }],
                 verification: None,
+                remediation: crate::remediate::RemediationJson {
+                    revoke_url: Some(
+                        "https://console.aws.amazon.com/iam/home#/security_credentials",
+                    ),
+                    blast_radius: "Reachable from 1 local branch".to_string(),
+                    purge_command: None,
+                },
             }],
         };
 

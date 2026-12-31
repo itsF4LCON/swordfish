@@ -201,6 +201,216 @@ entropy = 3.5
 keywords = ["cio"]
 
 [[rules]]
+id = "cloudflare-api-token"
+description = "Cloudflare Origin CA or API token"
+regex = '''\b(v1\.0-[0-9a-f]{24}-[0-9a-f]{146})\b'''
+entropy = 3.0
+keywords = ["v1.0-"]
+
+[[rules]]
+id = "vercel-token"
+description = "Vercel access token"
+regex = '''\b(vercel_[A-Za-z0-9_-]{24,64})\b'''
+entropy = 3.0
+keywords = ["vercel_"]
+
+[[rules]]
+id = "resend-api-key"
+description = "Resend API key"
+regex = '''\b(re_[A-Za-z0-9_]{24,48})\b'''
+entropy = 3.0
+keywords = ["re_"]
+
+[[rules]]
+id = "planetscale-token"
+description = "PlanetScale service, password, or OAuth token"
+regex = '''\b(pscale_(?:tkn|pw|oauth)_[A-Za-z0-9_.-]{32,64})\b'''
+entropy = 3.0
+keywords = ["pscale_tkn_", "pscale_pw_", "pscale_oauth_"]
+
+[[rules]]
+id = "neon-api-key"
+description = "Neon database API key"
+regex = '''\b(napi_[a-z0-9]{60,70})\b'''
+entropy = 3.0
+keywords = ["napi_"]
+
+[[rules]]
+id = "doppler-token"
+description = "Doppler service, personal, or CLI token"
+regex = '''\b(dp\.(?:pt|st|sa|scim|audit|ct)\.[A-Za-z0-9]{40,50})\b'''
+entropy = 3.0
+keywords = ["dp.pt.", "dp.st.", "dp.sa.", "dp.scim.", "dp.audit.", "dp.ct."]
+
+[[rules]]
+id = "onepassword-service-token"
+description = "1Password service account token"
+regex = '''\b(ops_eyJ[A-Za-z0-9+/=_-]{100,})\b'''
+entropy = 3.5
+keywords = ["ops_eyj"]
+
+[[rules]]
+id = "flyio-token"
+description = "Fly.io API or deploy token"
+regex = '''\b((?:fm2|fo1)_[A-Za-z0-9_-]{40,200})\b'''
+entropy = 3.5
+keywords = ["fm2_", "fo1_"]
+
+[[rules]]
+id = "render-api-key"
+description = "Render API key"
+regex = '''\b(rnd_[A-Za-z0-9]{24,40})\b'''
+entropy = 3.0
+keywords = ["rnd_"]
+
+[[rules]]
+id = "terraform-cloud-token"
+description = "Terraform Cloud / HCP API token"
+regex = '''\b([a-zA-Z0-9]{14}\.atlasv1\.[a-zA-Z0-9_-]{60,70})\b'''
+entropy = 3.5
+keywords = [".atlasv1."]
+
+[[rules]]
+id = "docker-hub-pat"
+description = "Docker Hub personal access token"
+regex = '''\b(dckr_pat_[A-Za-z0-9_-]{27})\b'''
+entropy = 3.0
+keywords = ["dckr_pat_"]
+
+[[rules]]
+id = "rubygems-api-key"
+description = "RubyGems API key"
+regex = '''\b(rubygems_[0-9a-f]{48})\b'''
+entropy = 3.0
+keywords = ["rubygems_"]
+
+[[rules]]
+id = "nuget-api-key"
+description = "NuGet API key"
+regex = '''\b(oy2[a-z0-9]{43})\b'''
+entropy = 3.5
+keywords = ["oy2"]
+
+[[rules]]
+id = "telegram-bot-token"
+description = "Telegram Bot API token"
+regex = '''\b([0-9]{8,10}:AA[A-Za-z0-9_-]{33})\b'''
+entropy = 3.0
+keywords = [":aa"]
+
+[[rules]]
+id = "mailgun-api-key"
+description = "Mailgun API key"
+regex = '''\b(key-[0-9a-f]{32})\b'''
+entropy = 3.0
+keywords = ["key-"]
+
+[[rules]]
+id = "mailchimp-api-key"
+description = "Mailchimp API key"
+regex = '''\b([0-9a-f]{32}-us[0-9]{1,2})\b'''
+entropy = 3.0
+keywords = ["-us"]
+
+[[rules]]
+id = "sentry-auth-token"
+description = "Sentry user or organization auth token"
+regex = '''\b(sntry[su]_[A-Za-z0-9_+/=]{40,120})\b'''
+entropy = 3.5
+keywords = ["sntrys_", "sntryu_"]
+
+[[rules]]
+id = "grafana-token"
+description = "Grafana service account or cloud API token"
+regex = '''\b(gl(?:sa|c)_[A-Za-z0-9_+/=-]{32,120})\b'''
+entropy = 3.0
+keywords = ["glsa_", "glc_"]
+
+[[rules]]
+id = "square-access-token"
+description = "Square access or OAuth secret token"
+regex = '''\b(sq0(?:atp|csp)-[A-Za-z0-9_-]{22,50})\b'''
+entropy = 3.0
+keywords = ["sq0atp-", "sq0csp-"]
+
+[[rules]]
+id = "tailscale-key"
+description = "Tailscale auth or API key"
+regex = '''\b(tskey-(?:auth|api|client)-[A-Za-z0-9_-]{20,80})\b'''
+entropy = 3.0
+keywords = ["tskey-auth-", "tskey-api-", "tskey-client-"]
+
+[[rules]]
+id = "groq-api-key"
+description = "Groq API key"
+regex = '''\b(gsk_[A-Za-z0-9]{48,60})\b'''
+entropy = 3.0
+keywords = ["gsk_"]
+
+[[rules]]
+id = "perplexity-api-key"
+description = "Perplexity API key"
+regex = '''\b(pplx-[A-Za-z0-9]{48})\b'''
+entropy = 3.0
+keywords = ["pplx-"]
+
+[[rules]]
+id = "replicate-api-token"
+description = "Replicate API token"
+regex = '''\b(r8_[A-Za-z0-9]{37})\b'''
+entropy = 3.0
+keywords = ["r8_"]
+
+[[rules]]
+id = "xai-api-key"
+description = "xAI API key"
+regex = '''\b(xai-[A-Za-z0-9]{60,90})\b'''
+entropy = 3.0
+keywords = ["xai-"]
+
+[[rules]]
+id = "pulumi-access-token"
+description = "Pulumi access token"
+regex = '''\b(pul-[0-9a-f]{40})\b'''
+entropy = 3.0
+keywords = ["pul-"]
+
+[[rules]]
+id = "atlassian-api-token"
+description = "Atlassian API token"
+regex = '''\b(ATATT3xFfGF0[A-Za-z0-9_=-]{40,200})\b'''
+entropy = 3.5
+keywords = ["atatt3xffgf0"]
+
+[[rules]]
+id = "notion-api-token"
+description = "Notion integration token"
+regex = '''\b(ntn_[0-9A-Za-z]{40,60})\b'''
+entropy = 3.0
+keywords = ["ntn_"]
+
+[[rules]]
+id = "figma-pat"
+description = "Figma personal access token"
+regex = '''\b(figd_[A-Za-z0-9_-]{35,50})\b'''
+entropy = 3.0
+keywords = ["figd_"]
+
+[[rules]]
+id = "azure-storage-key"
+description = "Azure Storage Account connection string key"
+regex = '''(?i)AccountKey=([A-Za-z0-9+/]{86}==)'''
+entropy = 4.0
+keywords = ["accountkey="]
+
+[[rules]]
+id = "gcp-service-account-key"
+description = "GCP service account private key ID"
+regex = '''"private_key_id"\s*:\s*"([0-9a-f]{40})"'''
+entropy = 3.0
+keywords = ["private_key_id"]
+
+[[rules]]
 id = "database-url-password"
 description = "Database or broker connection string with embedded password"
 regex = '''(?i)(?:postgres(?:ql)?|mysql|mariadb|mongodb(?:\+srv)?|redis|rediss|amqp|amqps)://[^:/@\s'"]{1,64}:([^/@\s'"]{8,128})@[^\s'"]+'''
