@@ -113,8 +113,9 @@ jobs:
 ```
 
 Diffs findings against the previous run, fails on new leaks, ignores untrusted
-repo configs by default, verifies release checksums/signatures when pinned to a
-release tag, and annotates removal commits with `"Rotate this key"`.
+repo configs by default, downloads release binaries checksum-verified (and
+signature-checked when `cosign` is available) when pinned to a release tag, and
+annotates removal commits with `"Rotate this key"`.
 
 ## Speed & Accuracy
 
@@ -123,13 +124,13 @@ release tag, and annotates removal commits with `"Rotate this key"`.
   `rust-lang/cargo` (25k commits, 62k blobs) in **1.66 s** and `cli/cli` (14k
   commits, 31k blobs) in **651 ms**.
 - **Accuracy (synthetic corpus):** On our author-built **synthetic** 6-seed
-  benchmark (`bench/accuracy/`, measured on `v1.5.1`), swordfish achieves
-  **98.9% in-scope / 99.1% reachable recall** on the default seed (`100.0%` on
-  seed 1), **100.0% precision** across all 6 seeds (`0/342` decoys), and
-  **100.0% leak timeline accuracy**. Across **15 external OSS repositories**
-  (71k commits, 179k blobs), it completed in **4.7 s** with **0** provider-rule
-  false positives. Full methodology, limits, and tables are in
-  [bench/accuracy/README.md](bench/accuracy/README.md).
+  benchmark (`bench/accuracy/`, measured with a local `--release` build of
+  `v1.5.2`), swordfish achieves **98.9% in-scope / 99.1% reachable recall** on
+  the default seed (`100.0%` on seed 1), **100.0% precision** across all 6 seeds
+  (`0/342` decoys), and **100.0% leak timeline accuracy**. Across **15 external
+  OSS repositories** (71k commits, 179k blobs), it completed in **4.7 s** with
+  **0** provider-rule false positives. Full methodology, limits, and tables are
+  in [bench/accuracy/README.md](bench/accuracy/README.md).
 
 ## Stability & License
 

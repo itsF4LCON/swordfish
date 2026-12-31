@@ -123,7 +123,7 @@ pub fn build_remediation(
     RemediationJson {
         revoke_url: revoke_url_for(rule_id),
         blast_radius: summarize_blast_radius(status, reachable_via, refs, reflogs),
-        purge_command: build_purge_command(status, locations),
+        purge_command: build_purge_command(rule_id, status, locations),
     }
 }
 
@@ -254,7 +254,7 @@ fn summarize_blast_radius(
     }
 }
 
-fn build_purge_command(status: Status, locations: &[Location]) -> Option<String> {
+fn build_purge_command(rule_id: &str, status: Status, locations: &[Location]) -> Option<String> {
     if status == Status::Filesystem {
         return None;
     }
@@ -274,8 +274,16 @@ fn build_purge_command(status: Status, locations: &[Location]) -> Option<String>
             "git reflog expire --expire=now --all && git gc --prune=now --aggressive".to_string(),
         );
     }
-    let flags_removed = "printf '%s==>***REMOVED***\\n' '<SECRET_VALUE>' > expressions.txt && git filter-repo --replace-text expressions.txt && rm expressions.txt";
-    Some(flags_removed.to_string())
+    if rule_id == "private-key" {
+        return Some(
+            "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with one line: regex:(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----.*?<UNIQUE_LINE_FROM_KEY>.*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----==>***REMOVED***"
+                .to_string(),
+        );
+    }
+    Some(
+        "git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with: literal:<SECRET_VALUE>==>***REMOVED***"
+            .to_string(),
+    )
 }
 
 fn shell_quote(s: &str) -> String {
@@ -319,7 +327,25 @@ mod tests {
         assert!(rem.blast_radius.contains("1 fork ref"));
         assert_eq!(
             rem.purge_command.as_deref(),
-            Some("printf '%s==>***REMOVED***\\n' '<SECRET_VALUE>' > expressions.txt && git filter-repo --replace-text expressions.txt && rm expressions.txt")
+            Some("git filter-repo --replace-text ../swordfish-replace.txt --replace-message ../swordfish-replace.txt # create ../swordfish-replace.txt outside the repo in an editor with: literal:<SECRET_VALUE>==>***REMOVED***")
         );
+
+        let pem = build_remediation(
+            "private-key",
+            Status::LiveInHead,
+            ReachableVia::Refs,
+            &["refs/heads/main".into()],
+            &[],
+            &[Location {
+                path: Some("id_rsa".into()),
+                blob: gix::ObjectId::empty_blob(gix::hash::Kind::Sha1),
+                line: 1,
+            }],
+        );
+        let pem_cmd = pem.purge_command.as_deref().unwrap();
+        assert!(pem_cmd.contains("--replace-text ../swordfish-replace.txt"));
+        assert!(pem_cmd.contains("--replace-message ../swordfish-replace.txt"));
+        assert!(pem_cmd.contains("regex:(?s)-----BEGIN"));
+        assert!(!pem_cmd.contains("printf"));
     }
 }

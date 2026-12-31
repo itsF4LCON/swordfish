@@ -19,11 +19,12 @@ merge diffs).
 
 ## Summary
 
-### Current (`swordfish v1.5.1`, author-built synthetic corpus)
+### Current (`swordfish v1.5.2`, author-built synthetic corpus)
 
-Measured with `swordfish 1.5.1` (default 61 rules) across the same six synthetic
-seeds (`238` planted secrets, `57` decoys per seed). Note that this is an
-author-built **synthetic** corpus (see [Limits](#limits) below):
+Measured with a local `--release` build of `swordfish 1.5.2` (default 61 rules)
+across the same six synthetic seeds (`238` planted secrets, `57` decoys per
+seed). Note that this is an author-built **synthetic** corpus (see
+[Limits](#limits) below):
 
 | seed | in-scope recall (n=176) | reachable text-blob recall (n=226) | third-party providers (n=50) | unreachable / reflog (n=4) | precision | F1 | decoys (n=57) | exact timeline |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|

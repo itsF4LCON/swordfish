@@ -303,7 +303,122 @@ fn verify_scope_rejects_spoofed_git_config_remote_and_purge_uses_replace_text() 
         .as_str()
         .unwrap();
     assert!(
-        purge.contains("--replace-text") && !purge.contains("--invert-paths"),
-        "expected --replace-text purge command, got: {purge}"
+        purge.contains("--replace-text ../swordfish-replace.txt")
+            && purge.contains("--replace-message ../swordfish-replace.txt")
+            && !purge.contains("--invert-paths")
+            && !purge.contains("printf"),
+        "expected safe --replace-text + --replace-message purge command, got: {purge}"
     );
+}
+
+#[test]
+fn purge_command_covers_commit_messages_and_multiline_private_keys() {
+    let fx = Fixture::new();
+    let tok = github_token();
+    let pem_body = "MIIEowIBAAKCAQEA0Z3VS5JJcds3xfn/ygWyF8PbnGy0AHB7MhgHcTz6sE2I2yPB\n\
+                    aNY8nMnFTnJCZPnzrGT3JOMZTqLlhEAcSv9zHgIYOgdvbTn4bOTTHnSBmTyqh8Y\n";
+    let pem = format!(
+        "-----BEGIN RSA {k}-----\n{pem_body}-----END RSA {k}-----\n",
+        k = "PRIVATE KEY"
+    );
+    let file_body = format!("export TOKEN={tok}\n");
+
+    let mut editor = fx
+        .repo
+        .edit_tree(gix::ObjectId::empty_tree(gix::hash::Kind::Sha1))
+        .unwrap();
+    let b1 = fx.repo.write_blob(file_body.as_bytes()).unwrap().detach();
+    let b2 = fx.repo.write_blob(pem.as_bytes()).unwrap().detach();
+    editor
+        .upsert("deploy.sh", gix::objs::tree::EntryKind::Blob, b1)
+        .unwrap();
+    editor
+        .upsert("keys/id_rsa", gix::objs::tree::EntryKind::Blob, b2)
+        .unwrap();
+    let tree = editor.write().unwrap().detach();
+    let time = format!("{T0} +0000");
+    let sig = gix::actor::SignatureRef {
+        name: "Alice".into(),
+        email: "alice@example.com".into(),
+        time: &time,
+    };
+    let msg = format!("add deploy script with {tok}\n");
+    fx.repo
+        .commit_as(
+            sig,
+            sig,
+            "HEAD",
+            msg,
+            tree,
+            std::iter::empty::<gix::ObjectId>(),
+        )
+        .unwrap();
+
+    let report = fx.json(T0 + DAY);
+    let gh = finding(&report, "github-token");
+    let gh_purge = gh["remediation"]["purge_command"].as_str().unwrap();
+    assert!(gh_purge.contains("--replace-text ../swordfish-replace.txt"));
+    assert!(gh_purge.contains("--replace-message ../swordfish-replace.txt"));
+    assert!(!gh_purge.contains("printf"));
+
+    let pk = finding(&report, "private-key");
+    let pk_purge = pk["remediation"]["purge_command"].as_str().unwrap();
+    assert!(pk_purge.contains("--replace-text ../swordfish-replace.txt"));
+    assert!(pk_purge.contains("--replace-message ../swordfish-replace.txt"));
+    assert!(pk_purge.contains("regex:(?s)-----BEGIN"));
+    assert!(!pk_purge.contains("printf"));
+
+    // Verify the exact suggested multi-line regex removes only the targeted PEM key
+    let re = regex::Regex::new(
+        r"(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----.*?MIIEowIBAAKCAQEA0Z3VS5JJ.*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----",
+    )
+    .unwrap();
+    let other_pem = format!(
+        "-----BEGIN EC {k}-----\nOTHER_KEY_BODY_STAY_INTACT\n-----END EC {k}-----\n",
+        k = "PRIVATE KEY"
+    );
+    let combined = format!("{pem}\n{other_pem}");
+    let cleaned = re.replace_all(&combined, "***REMOVED***");
+    assert!(!cleaned.contains("MIIEowIBAAKCAQEA0Z3VS5JJ"));
+    assert!(cleaned.contains("OTHER_KEY_BODY_STAY_INTACT"));
+
+    // If `git-filter-repo` is installed on PATH, execute the exact purge end-to-end and verify `git log`
+    if std::process::Command::new("git-filter-repo")
+        .arg("--version")
+        .output()
+        .is_ok_and(|o| o.status.success())
+    {
+        let expr_file = fx.path().parent().unwrap().join("swordfish-replace.txt");
+        let rules_txt = format!(
+            "literal:{tok}==>***REMOVED***\n\
+             regex:(?s)-----BEGIN[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----.*?MIIEowIBAAKCAQEA0Z3VS5JJ.*?-----END[ A-Z0-9_-]*PRIVATE KEY(?: BLOCK)?-----==>***REMOVED***\n"
+        );
+        std::fs::write(&expr_file, rules_txt).unwrap();
+        let status = std::process::Command::new("git")
+            .current_dir(fx.path())
+            .args([
+                "filter-repo",
+                "--force",
+                "--replace-text",
+                expr_file.to_str().unwrap(),
+                "--replace-message",
+                expr_file.to_str().unwrap(),
+            ])
+            .status()
+            .unwrap();
+        let _ = std::fs::remove_file(&expr_file);
+        assert!(status.success(), "git filter-repo failed");
+
+        let log_out = std::process::Command::new("git")
+            .current_dir(fx.path())
+            .args(["log", "--all", "-p"])
+            .output()
+            .unwrap();
+        let log_str = String::from_utf8_lossy(&log_out.stdout);
+        assert!(!log_str.contains(&tok), "secret survived in git log/patch");
+        assert!(
+            !log_str.contains("MIIEowIBAAKCAQEA0Z3VS5JJ"),
+            "private key survived in git log/patch"
+        );
+    }
 }
